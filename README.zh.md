@@ -62,6 +62,8 @@ brax .\input --in-place --schema .\bds-schema
 
 `--schema` 可以指向标准 [bds-docs](https://github.com/bedrock-apis/bds-docs) 导出根目录、[LL 客户端 schema 导出器](https://github.com/LPaicen/ll-client-schema-exporter) 的导出根目录，也可以指向任意包含 JSON Schema 的目录。存在 `metadata/json_schemas/` 时会优先扫描该目录，否则递归扫描用户指定的目录。schema 的最低要求只是至少存在一个带 `$id` 的有效 JSON 文件。
 
+包根目录中的 `schema-config.json` 用于配置 payload key 标题别名、不含格式版本的文档、导出分支缺失 ordinal 的 tagged `oneOf`，以及归一化的 `oneOf` 表示。每次加载 schema registry 时，`brax` 都会读取该文件，并且它会随 npm 包发布。配置结构和缺失时的回退行为见[使用指南](docs/zh/usage.md#schema-配置)。
+
 ## 冲突
 
 通常情况下，`__brarchive` 中同名的 `foo.brarchive` 与 `foo/` 是互补的：归档保存当前层的直接文件，目录保存下一级 brarchive，因此不会产生冲突。如果输入不合法，合并后有多个内容占用同一目标，工具会暂停处理并显示来源及冲突总数。

@@ -62,6 +62,8 @@ Ordinary files in directory inputs are copied unchanged unless `--format-all-jso
 
 `--schema` may point to a standard [bds-docs](https://github.com/bedrock-apis/bds-docs) export, an [LL client schema exporter](https://github.com/LPaicen/ll-client-schema-exporter) export, or any directory containing JSON Schemas. The tool prefers `metadata/json_schemas/` when present; otherwise it scans the specified directory recursively. The only schema requirement is that at least one valid JSON file has `$id`.
 
+The package-root `schema-config.json` configures payload-key aliases, versionless documents, tagged `oneOf` schemas whose exported branches omit ordinals, and normalized `oneOf` representations. `brax` reads it whenever it loads a schema registry, and the file is included in the npm package. See the [usage guide](docs/usage.md#schema-configuration) for its structure and fallback behavior.
+
 ## Conflicts
 
 Normally, a same-named `foo.brarchive` and `foo/` under `__brarchive` are complementary: the archive stores direct files for the current level, while the directory stores child brarchives. They therefore do not conflict. If malformed input causes multiple contents to occupy one merged target, the tool pauses and displays the sources and total conflict count.

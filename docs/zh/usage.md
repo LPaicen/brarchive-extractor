@@ -146,6 +146,39 @@ Output conflict 1/3 (3 conflicts total)
 
 标准导出由 [bedrock-apis/bds-docs](https://github.com/bedrock-apis/bds-docs) 从 BDS 数据生成。实际解码规则来自 `$id`、`title`、`x-format-version`、`x-ordinal-index`、`x-underlying-type` 等 schema 字段，与目录布局无关。
 
+### Schema 配置
+
+包根目录中的 `schema-config.json` 保存无法仅根据 JSON Schema 可靠推断的 schema 导出兼容规则。每次加载 schema registry 时都会重新读取此文件，因此修改会在下一次执行 `brax` 时生效。该文件会随 npm 包发布。
+
+文件结构如下：
+
+```json
+{
+  "documentTypes": [
+    {
+      "payloadKey": "minecraft:item",
+      "schemaTitles": ["Item Document", "Item Document (Beta)"]
+    },
+    {
+      "payloadKey": "tiers",
+      "schemaTitles": ["Trade Table"],
+      "includesFormatVersion": false
+    }
+  ],
+  "taggedVariantTitlesWithoutOrdinals": [
+    "particle_curve"
+  ],
+  "preferredOneOfTypes": [
+    { "schemaTitle": "color_expr", "preferredType": "array" },
+    { "schemaTitle": "trade quantity", "preferredType": "object" }
+  ]
+}
+```
+
+`documentTypes` 将 MCB payload key 映射到根 schema 标题别名。对于交易表等顶层不含 `format_version` 属性的文档格式，将 `includesFormatVersion` 设置为 `false`。`taggedVariantTitlesWithoutOrdinals` 列出二进制中存在 tag、但导出的 `oneOf` 分支缺少 `x-ordinal-index` 的 Cereal tagged variant。`preferredOneOfTypes` 的每个条目将 `schemaTitle` 映射到该归一化 `oneOf` 单一二进制表示所使用的 JSON Schema `preferredType`。标题匹配不区分大小写。
+
+如果 `schema-config.json` 不存在，schema 加载和解码仍会继续，但上述三个配置部分均按空值处理。根 schema 选择将依赖 schema envelope 和从 payload key 推导出的通用标题候选，还原文档默认包含 `format_version`，未标注或归一化的 `oneOf` 不会获得配置回退。配置格式无效时会报告 schema 加载失败。
+
 只提取和还原 MCB：
 
 ```powershell

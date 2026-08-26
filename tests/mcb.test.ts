@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { BRARCHIVE_MAGIC } from '../src/brarchive.js'
-import { MINECRAFT_DOCUMENT_TYPES } from '../src/minecraft-documents.js'
+import { loadSchemaConfig } from '../src/minecraft-documents.js'
 import { McbDecoder } from '../src/mcb-decoder.js'
 import { run } from '../src/runner.js'
 import { SchemaRegistry } from '../src/schema-registry.js'
@@ -56,8 +56,10 @@ function makeArchive(entries: Array<{ name: string; payload: Buffer }>): Buffer 
   return result
 }
 
-test('Minecraft document catalog covers the symbolized MinecraftDocumentInput payload keys', () => {
-  const payloadKeys = MINECRAFT_DOCUMENT_TYPES.map(document => document.payloadKey)
+test('Minecraft document catalog covers the symbolized MinecraftDocumentInput payload keys', async () => {
+  const config = await loadSchemaConfig()
+  const documentTypes = config.documentTypes
+  const payloadKeys = documentTypes.map(document => document.payloadKey)
   assert.equal(new Set(payloadKeys).size, payloadKeys.length)
   for (const expected of [
     'minecraft:block_culling_rules',
@@ -68,6 +70,33 @@ test('Minecraft document catalog covers the symbolized MinecraftDocumentInput pa
     'minecraft:structure_set',
   ]) {
     assert.ok(payloadKeys.includes(expected), `Missing document payload key ${expected}`)
+  }
+  assert.equal(config.taggedVariantTitlesWithoutOrdinals.has('particle_curve'), true)
+  assert.equal(config.preferredOneOfTypes.get('color_expr'), 'array')
+})
+
+test('SchemaRegistry loads without a schema configuration file', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-no-document-types-'))
+  try {
+    await writeFile(
+      path.join(root, 'trade-table.json'),
+      JSON.stringify({
+        title: 'Trade Table',
+        $id: '/server/trading/1.0.0/trade-table.json',
+        'x-format-version': '1.0.0',
+        type: 'object',
+      }),
+    )
+
+    const registry = await SchemaRegistry.load(root, {
+      configPath: path.join(root, 'schema-config.json'),
+    })
+    assert.deepEqual(registry.documentTypes, [])
+    assert.equal(registry.oneOfUsesVariantTag('particle_curve'), false)
+    assert.equal(registry.preferredOneOfType('color_expr'), undefined)
+    assert.throws(() => registry.selectRoot('tiers', '1.0.0'), /No root schema found/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
   }
 })
 
@@ -172,8 +201,53 @@ test('SchemaRegistry resolves LL client exporter refs by physical filename', asy
       (error: unknown) => {
         assert.ok(error instanceof Error)
         assert.match(error.message, /Referenced schema does not exist: \.\/Missing_Object\.json/)
-        assert.ok(error.message.includes(documentPath), error.message)
+        assert.match(error.message, /from \/client\/biome\/1\.21\.100\/Client_Biome_Document\.json/)
         assert.doesNotMatch(error.message, /from \/client\/biome\/1\.21\.100\/client biome document\.json/)
+        return true
+      },
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Schema diagnostics preserve the physical schema filename casing', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-schema-diagnostics-'))
+  try {
+    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'server', 'crafting_catalog', '1.21.60')
+    await mkdir(schemaDirectory, { recursive: true })
+    await writeFile(
+      path.join(schemaDirectory, 'CraftingCatalogItemCategory.json'),
+      JSON.stringify({
+        title: 'Crafting Catalog Item Category',
+        $id: '/server/crafting_catalog/1.21.60/CraftingCatalogItemCategory.json',
+        'x-format-version': '1.21.60',
+      }),
+    )
+    await writeFile(
+      path.join(schemaDirectory, 'CraftingCatalogDocument.json'),
+      JSON.stringify({
+        title: 'Crafting Catalog Document',
+        $id: '/server/crafting_catalog/1.21.60/CraftingCatalogDocument.json',
+        'x-format-version': '1.21.60',
+        type: 'object',
+        properties: {
+          category: { $ref: './CraftingCatalogItemCategory.json', 'x-ordinal-index': 0 },
+        },
+        required: ['category'],
+      }),
+    )
+
+    const registry = await SchemaRegistry.load(root)
+    assert.throws(
+      () => new McbDecoder(registry).decode(makeMcb('minecraft:crafting_items_catalog', Buffer.alloc(0), [1, 21, 60])),
+      (error: unknown) => {
+        assert.ok(error instanceof Error)
+        assert.match(
+          error.message,
+          /Schema does not have a decodable type: \/server\/crafting_catalog\/1\.21\.60\/CraftingCatalogItemCategory\.json/,
+        )
+        assert.doesNotMatch(error.message, /craftingcatalogitemcategory\.json/)
         return true
       },
     )

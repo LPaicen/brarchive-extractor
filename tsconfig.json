@@ -18,6 +18,7 @@
     ]
   },
   "include": [
+    "scripts/**/*.ts",
     "src/**/*.ts",
     "tests/**/*.ts"
   ],

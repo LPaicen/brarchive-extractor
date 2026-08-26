@@ -1,100 +1,254 @@
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+
+import { ToolError } from './errors.js'
+
 export interface MinecraftDocumentType {
   payloadKey: string
   schemaTitles: readonly string[]
   includesFormatVersion?: boolean
 }
 
-// Payload keys are taken from MinecraftDocumentInput call sites in the symbolized
-// Education client. Schema titles are the corresponding names exported by BDS.
-export const MINECRAFT_DOCUMENT_TYPES: readonly MinecraftDocumentType[] = [
-  { payloadKey: 'minecraft:camera_entity', schemaTitles: ['Camera Document'] },
-  { payloadKey: 'minecraft:cubemap_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:water_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:shadow_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:block_culling_rules', schemaTitles: ['Block Culling'] },
-  { payloadKey: 'particle_effect', schemaTitles: [] },
-  { payloadKey: 'minecraft:atmosphere_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:color_grading_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:lighting_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:pbr_fallback_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:client_biome', schemaTitles: ['Client Biome Definition'] },
-  { payloadKey: 'minecraft:fog_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:ui-root', schemaTitles: [] },
-  { payloadKey: 'minecraft:ui-composition', schemaTitles: [] },
-  {
-    payloadKey: 'minecraft:aim_assist_categories',
-    schemaTitles: ['CameraAimAssistCategoriesDefinition'],
-  },
-  { payloadKey: 'minecraft:camera_custom_splines', schemaTitles: ['CameraSplineFile'] },
-  { payloadKey: 'minecraft:pack_settings', schemaTitles: [] },
-  { payloadKey: 'minecraft:spawn_rules', schemaTitles: ['Spawn Rules'] },
-  { payloadKey: 'minecraft:item', schemaTitles: ['Item Document', 'Item Document (Beta)'] },
-  { payloadKey: 'tiers', schemaTitles: ['Trade Table'], includesFormatVersion: false },
-  { payloadKey: 'minecraft:crafting_items_catalog', schemaTitles: ['Crafting Catalog Document'] },
-  { payloadKey: 'minecraft:biome', schemaTitles: ['Biome Definition'] },
-  {
-    payloadKey: 'minecraft:camera_preset',
-    schemaTitles: ['Camera Preset', 'Camera Preset v1.21.80', 'Camera Preset v1.26.50'],
-  },
-  { payloadKey: 'minecraft:dimension', schemaTitles: ['Dimension'] },
-  { payloadKey: 'minecraft:feature_rules', schemaTitles: ['Feature Rule Definition'] },
-  { payloadKey: 'minecraft:block', schemaTitles: ['BlockDefinitionDocument'] },
-  { payloadKey: 'minecraft:voxel_shape', schemaTitles: ['VoxelShapeFile'] },
-  {
-    payloadKey: 'minecraft:processor_list',
-    schemaTitles: [
-      'Rules used by Jigsaw Structures to determine which blocks to modify or replace when placing a Structure Template in the world.',
-    ],
-  },
-  {
-    payloadKey: 'minecraft:template_pool',
-    schemaTitles: [
-      'Used to pair block rules with Structure Templates and to randomly place Structure Templates using a weighted list.',
-    ],
-  },
-  { payloadKey: 'minecraft:jigsaw', schemaTitles: ['JigsawStructure'] },
-  {
-    payloadKey: 'minecraft:structure_set',
-    schemaTitles: [
-      'A Jigsaw Structure Set is a collection of Jigsaw Structures that are placed according to a set of rules.',
-    ],
-  },
+export interface SchemaConfig {
+  documentTypes: readonly MinecraftDocumentType[]
+  taggedVariantTitlesWithoutOrdinals: ReadonlySet<string>
+  preferredOneOfTypes: ReadonlyMap<string, string>
+}
 
-  // These BDS-exported document roots are loaded through shared helpers rather
-  // than a direct MinecraftDocumentInput constructor at the inspected call site.
-  { payloadKey: 'minecraft:entity', schemaTitles: ['Actor Document'] },
-  { payloadKey: 'minecraft:client_entity', schemaTitles: ['Atomic Client Entity Document'] },
-  { payloadKey: 'minecraft:aim_assist_preset', schemaTitles: ['CameraAimAssistPresetDefinition'] },
-  {
-    payloadKey: 'minecraft:jigsaw_structure_metadata',
-    schemaTitles: ['Jigsaw Structure Metadata Registry'],
-  },
-  { payloadKey: 'sound_definitions', schemaTitles: ['Server Sound Definition Document'] },
-  { payloadKey: 'minecraft:poi_block', schemaTitles: [] },
-  { payloadKey: 'minecraft:poi_tag', schemaTitles: [] },
-]
+export interface SchemaConfigOptions {
+  configPath?: string
+}
+
+const DEFAULT_CONFIG_PATH = fileURLToPath(
+  new URL('../../schema-config.json', import.meta.url),
+)
 
 function normalizePayloadKey(value: string): string {
   return value.trim().toLocaleLowerCase('en-US')
 }
 
-const DOCUMENT_TYPES_BY_PAYLOAD_KEY = new Map(
-  MINECRAFT_DOCUMENT_TYPES.map(document => [normalizePayloadKey(document.payloadKey), document]),
-)
-
-export function minecraftDocumentType(payloadKey: string): MinecraftDocumentType | undefined {
-  return DOCUMENT_TYPES_BY_PAYLOAD_KEY.get(normalizePayloadKey(payloadKey))
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function schemaTitleCandidates(payloadKey: string): string[] {
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === 'string')
+}
+
+function normalizeSchemaTitle(value: string): string {
+  return value.trim().replaceAll('%20', ' ').toLocaleLowerCase('en-US')
+}
+
+function parseDocumentType(value: unknown, index: number): MinecraftDocumentType {
+  if (!isRecord(value) || typeof value.payloadKey !== 'string' || value.payloadKey.trim() === '') {
+    throw new ToolError(
+      'invalid-option',
+      `Schema configuration documentTypes entry ${index} must have a non-empty string payloadKey.`,
+    )
+  }
+
+  if (!isStringArray(value.schemaTitles)) {
+    throw new ToolError(
+      'invalid-option',
+      `Schema configuration documentTypes entry ${index} must have a schemaTitles string array.`,
+    )
+  }
+
+  if (
+    value.includesFormatVersion !== undefined &&
+    typeof value.includesFormatVersion !== 'boolean'
+  ) {
+    throw new ToolError(
+      'invalid-option',
+      `Schema configuration documentTypes entry ${index} has an invalid includesFormatVersion value.`,
+    )
+  }
+
+  return {
+    payloadKey: value.payloadKey,
+    schemaTitles: value.schemaTitles,
+    ...(value.includesFormatVersion === undefined
+      ? {}
+      : { includesFormatVersion: value.includesFormatVersion }),
+  }
+}
+
+function parseTaggedVariantTitles(value: unknown): ReadonlySet<string> {
+  if (!isStringArray(value)) {
+    throw new ToolError(
+      'invalid-option',
+      'Schema configuration taggedVariantTitlesWithoutOrdinals must be a string array.',
+    )
+  }
+
+  const titles = new Set<string>()
+  for (const title of value) {
+    const normalized = normalizeSchemaTitle(title)
+    if (normalized === '') {
+      throw new ToolError(
+        'invalid-option',
+        'Schema configuration taggedVariantTitlesWithoutOrdinals cannot contain an empty title.',
+      )
+    }
+    if (titles.has(normalized)) {
+      throw new ToolError(
+        'invalid-option',
+        `Schema configuration contains a duplicate tagged variant title: ${title}`,
+      )
+    }
+    titles.add(normalized)
+  }
+  return titles
+}
+
+function parsePreferredOneOfTypes(value: unknown): ReadonlyMap<string, string> {
+  if (!Array.isArray(value)) {
+    throw new ToolError(
+      'invalid-option',
+      'Schema configuration preferredOneOfTypes must be an array.',
+    )
+  }
+
+  const preferredTypes = new Map<string, string>()
+  for (const [index, entry] of value.entries()) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.schemaTitle !== 'string' ||
+      entry.schemaTitle.trim() === ''
+    ) {
+      throw new ToolError(
+        'invalid-option',
+        `Schema configuration preferredOneOfTypes entry ${index} must have a non-empty string schemaTitle.`,
+      )
+    }
+    if (typeof entry.preferredType !== 'string' || entry.preferredType.trim() === '') {
+      throw new ToolError(
+        'invalid-option',
+        `Schema configuration preferredOneOfTypes entry ${index} must have a non-empty string preferredType.`,
+      )
+    }
+
+    const normalized = normalizeSchemaTitle(entry.schemaTitle)
+    if (preferredTypes.has(normalized)) {
+      throw new ToolError(
+        'invalid-option',
+        `Schema configuration contains a duplicate preferred oneOf title: ${entry.schemaTitle}`,
+      )
+    }
+    preferredTypes.set(normalized, entry.preferredType.trim().toLocaleLowerCase('en-US'))
+  }
+  return preferredTypes
+}
+
+export async function loadSchemaConfig(
+  options: SchemaConfigOptions = {},
+): Promise<SchemaConfig> {
+  const configPath = options.configPath ?? DEFAULT_CONFIG_PATH
+  let contents: string
+
+  try {
+    contents = await readFile(configPath, 'utf8')
+  } catch (error) {
+    if (isRecord(error) && error.code === 'ENOENT') {
+      return {
+        documentTypes: [],
+        taggedVariantTitlesWithoutOrdinals: new Set(),
+        preferredOneOfTypes: new Map(),
+      }
+    }
+
+    throw new ToolError(
+      'invalid-option',
+      `Unable to read schema configuration: ${configPath}`,
+      { cause: error },
+    )
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(contents)
+  } catch (error) {
+    throw new ToolError(
+      'invalid-option',
+      `Schema configuration is not valid JSON: ${configPath}`,
+      { cause: error },
+    )
+  }
+
+  if (!isRecord(parsed)) {
+    throw new ToolError(
+      'invalid-option',
+      `Schema configuration must be a JSON object: ${configPath}`,
+    )
+  }
+
+  if (!Array.isArray(parsed.documentTypes)) {
+    throw new ToolError(
+      'invalid-option',
+      'Schema configuration documentTypes must be an array.',
+    )
+  }
+
+  const documentTypes = parsed.documentTypes.map(parseDocumentType)
+  const payloadKeys = new Set<string>()
+  for (const documentType of documentTypes) {
+    const payloadKey = normalizePayloadKey(documentType.payloadKey)
+    if (payloadKeys.has(payloadKey)) {
+      throw new ToolError(
+        'invalid-option',
+        `Schema configuration documentTypes contains a duplicate payloadKey: ${documentType.payloadKey}`,
+      )
+    }
+    payloadKeys.add(payloadKey)
+  }
+
+  return {
+    documentTypes,
+    taggedVariantTitlesWithoutOrdinals: parseTaggedVariantTitles(
+      parsed.taggedVariantTitlesWithoutOrdinals,
+    ),
+    preferredOneOfTypes: parsePreferredOneOfTypes(parsed.preferredOneOfTypes),
+  }
+}
+
+export async function loadMinecraftDocumentTypes(
+  options: SchemaConfigOptions = {},
+): Promise<readonly MinecraftDocumentType[]> {
+  return (await loadSchemaConfig(options)).documentTypes
+}
+
+export function oneOfUsesVariantTag(config: SchemaConfig, title: string): boolean {
+  return config.taggedVariantTitlesWithoutOrdinals.has(normalizeSchemaTitle(title))
+}
+
+export function preferredOneOfType(config: SchemaConfig, title: string): string | undefined {
+  return config.preferredOneOfTypes.get(normalizeSchemaTitle(title))
+}
+
+export function minecraftDocumentType(
+  documentTypes: readonly MinecraftDocumentType[],
+  payloadKey: string,
+): MinecraftDocumentType | undefined {
+  const normalized = normalizePayloadKey(payloadKey)
+  return documentTypes.find((entry) => normalizePayloadKey(entry.payloadKey) === normalized)
+}
+
+export function schemaTitleCandidates(
+  documentTypes: readonly MinecraftDocumentType[],
+  payloadKey: string,
+): string[] {
   const normalized = normalizePayloadKey(payloadKey)
   const localName = normalized.includes(':') ? normalized.slice(normalized.indexOf(':') + 1) : normalized
   const words = localName.replaceAll('_', ' ').replaceAll('-', ' ').replace(/\s+/g, ' ').trim()
-  const configured = minecraftDocumentType(normalized)?.schemaTitles ?? []
+  const configured = minecraftDocumentType(documentTypes, normalized)?.schemaTitles ?? []
   const inferred = configured.length === 0 ? [words, `${words} document`, `${words} file`] : []
+
   return [...new Set([normalized, ...configured, ...inferred])]
 }
 
-export function documentIncludesFormatVersion(payloadKey: string): boolean {
-  return minecraftDocumentType(payloadKey)?.includesFormatVersion ?? true
+export function documentIncludesFormatVersion(
+  documentTypes: readonly MinecraftDocumentType[],
+  payloadKey: string,
+): boolean {
+  return minecraftDocumentType(documentTypes, payloadKey)?.includesFormatVersion ?? true
 }

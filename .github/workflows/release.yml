@@ -1,0 +1,47 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build release tools
+        run: npm run build
+
+      - name: Extract release notes from changelog
+        run: node dist/scripts/extract-release-notes.js "${{ github.ref_name }}" "${{ runner.temp }}/release-notes.md"
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          NOTES_PATH: ${{ runner.temp }}/release-notes.md
+        run: |
+          title="brarchive-extractor ${TAG}"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "$title" --notes-file "$NOTES_PATH"
+          else
+            gh release create "$TAG" --title "$title" --notes-file "$NOTES_PATH"
+          fi

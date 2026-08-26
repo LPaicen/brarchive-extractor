@@ -1,10 +1,22 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { ToolError } from './errors.js'
-import { minecraftDocumentType, schemaTitleCandidates } from './minecraft-documents.js'
+import {
+  documentIncludesFormatVersion,
+  loadSchemaConfig,
+  minecraftDocumentType,
+  oneOfUsesVariantTag,
+  preferredOneOfType,
+  schemaTitleCandidates,
+  type MinecraftDocumentType,
+  type SchemaConfig,
+  type SchemaConfigOptions,
+} from './minecraft-documents.js'
 import type { JsonSchema, ResolvedSchema, SchemaDocument } from './schema-types.js'
 
 export type { JsonSchema, ResolvedSchema, SchemaDocument } from './schema-types.js'
+
+export interface SchemaRegistryLoadOptions extends SchemaConfigOptions {}
 
 function normalizeId(value: string): string {
   let decoded: string
@@ -15,6 +27,20 @@ function normalizeId(value: string): string {
   }
   const slashes = decoded.replaceAll('\\', '/')
   return path.posix.normalize(slashes.startsWith('/') ? slashes : `/${slashes}`).toLocaleLowerCase('en-US')
+}
+
+function displayPath(value: string, filePath: string): string {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(value)
+  } catch {
+    decoded = value
+  }
+  const slashes = decoded.replaceAll('\\', '/')
+  const normalized = path.posix.normalize(slashes.startsWith('/') ? slashes : `/${slashes}`)
+  const directory = path.posix.dirname(normalized)
+  const fileName = path.basename(filePath)
+  return directory === '/' ? `/${fileName}` : `${directory}/${fileName}`
 }
 
 function normalizeTitle(value: string): string {
@@ -143,15 +169,24 @@ export class SchemaRegistry {
   readonly rootPath: string
   readonly exportVersion?: string
   readonly documents: SchemaDocument[]
+  readonly documentTypes: readonly MinecraftDocumentType[]
+  readonly schemaConfig: SchemaConfig
   readonly #byId: Map<string, SchemaDocument>
   readonly #byFilePath: Map<string, SchemaDocument>
   readonly #byTitle: Map<string, SchemaDocument[]>
   readonly #byPayloadKey: Map<string, SchemaDocument[]>
 
-  private constructor(rootPath: string, exportVersion: string | undefined, documents: SchemaDocument[]) {
+  private constructor(
+    rootPath: string,
+    exportVersion: string | undefined,
+    documents: SchemaDocument[],
+    schemaConfig: SchemaConfig,
+  ) {
     this.rootPath = rootPath
     this.exportVersion = exportVersion
     this.documents = documents
+    this.schemaConfig = schemaConfig
+    this.documentTypes = schemaConfig.documentTypes
     this.#byId = new Map()
     this.#byFilePath = new Map()
     this.#byTitle = new Map()
@@ -159,7 +194,7 @@ export class SchemaRegistry {
 
     for (const document of documents) {
       if (this.#byId.has(document.id)) {
-        throw new ToolError('unsupported-schema', `Duplicate schema $id: ${document.id}`)
+        throw new ToolError('unsupported-schema', `Duplicate schema $id: ${document.displayPath}`)
       }
       this.#byId.set(document.id, document)
       this.#byFilePath.set(filePathKey(document.filePath), document)
@@ -190,7 +225,7 @@ export class SchemaRegistry {
       }
 
       for (const [payloadKey, payloadSchema] of Object.entries(properties)) {
-        const isKnownPayload = minecraftDocumentType(payloadKey) !== undefined
+        const isKnownPayload = this.minecraftDocumentType(payloadKey) !== undefined
         const isRequired = document.schema.required?.includes(payloadKey) ?? false
         if (payloadKey === 'format_version' || (!payloadKey.includes(':') && !isKnownPayload) || !isRequired) {
           continue
@@ -214,13 +249,19 @@ export class SchemaRegistry {
     }
   }
 
-  static async load(schemaRoot: string): Promise<SchemaRegistry> {
+  static async load(
+    schemaRoot: string,
+    options: SchemaRegistryLoadOptions = {},
+  ): Promise<SchemaRegistry> {
     const rootPath = path.resolve(schemaRoot)
     if (!(await isDirectory(rootPath))) {
       throw new ToolError('missing-schema', `Schema root is not a directory: ${rootPath}`)
     }
 
-    const exportVersion = await readOptionalExportVersion(rootPath)
+    const [exportVersion, schemaConfig] = await Promise.all([
+      readOptionalExportVersion(rootPath),
+      loadSchemaConfig(options),
+    ])
     const standardSchemaDirectory = path.join(rootPath, 'metadata', 'json_schemas')
     const schemaDirectory = (await isDirectory(standardSchemaDirectory)) ? standardSchemaDirectory : rootPath
 
@@ -246,6 +287,7 @@ export class SchemaRegistry {
       documents.push({
         filePath,
         id: normalizeId(schema.$id),
+        displayPath: displayPath(schema.$id, filePath),
         title: typeof schema.title === 'string' ? schema.title : undefined,
         version: typeof schema['x-format-version'] === 'string' ? schema['x-format-version'] : undefined,
         schema,
@@ -255,15 +297,31 @@ export class SchemaRegistry {
     if (documents.length === 0) {
       throw new ToolError('missing-schema', `No schemas with $id were found under schema root: ${rootPath}`)
     }
-    return new SchemaRegistry(rootPath, exportVersion, documents)
+    return new SchemaRegistry(rootPath, exportVersion, documents, schemaConfig)
+  }
+
+  minecraftDocumentType(payloadKey: string): MinecraftDocumentType | undefined {
+    return minecraftDocumentType(this.documentTypes, payloadKey)
+  }
+
+  documentIncludesFormatVersion(payloadKey: string): boolean {
+    return documentIncludesFormatVersion(this.documentTypes, payloadKey)
+  }
+
+  oneOfUsesVariantTag(title: string): boolean {
+    return oneOfUsesVariantTag(this.schemaConfig, title)
+  }
+
+  preferredOneOfType(title: string): string | undefined {
+    return preferredOneOfType(this.schemaConfig, title)
   }
 
   selectRoot(payloadKey: string, mcbFormatVersion: string): SchemaDocument {
     const normalizedPayloadKey = normalizeTitle(payloadKey)
     const envelopeCandidates = this.#byPayloadKey.get(normalizedPayloadKey) ?? []
-    const titles = schemaTitleCandidates(payloadKey)
+    const titles = schemaTitleCandidates(this.documentTypes, payloadKey)
     const titleCandidates = titles.flatMap(title => this.#byTitle.get(normalizeTitle(title)) ?? [])
-    const configuredTitles = minecraftDocumentType(payloadKey)?.schemaTitles ?? []
+    const configuredTitles = this.minecraftDocumentType(payloadKey)?.schemaTitles ?? []
     const configuredCandidates = configuredTitles.flatMap(
       title => this.#byTitle.get(normalizeTitle(title)) ?? [],
     )
@@ -324,7 +382,7 @@ export class SchemaRegistry {
       if (found === undefined) {
         throw new ToolError(
           'missing-schema',
-          `Referenced schema does not exist: ${ref} (from ${currentDocument.filePath})`,
+          `Referenced schema does not exist: ${ref} (from ${currentDocument.displayPath})`,
         )
       }
       document = found

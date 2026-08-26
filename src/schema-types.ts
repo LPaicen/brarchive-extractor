@@ -22,6 +22,7 @@ export interface JsonSchema {
 export interface SchemaDocument {
   filePath: string
   id: string
+  displayPath: string
   title?: string
   version?: string
   schema: JsonSchema

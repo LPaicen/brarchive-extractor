@@ -1,12 +1,9 @@
 import { BinaryReader } from './binary-reader.js'
 import { ToolError } from './errors.js'
-import { documentIncludesFormatVersion } from './minecraft-documents.js'
 import {
   BETA_VERSION_COMPONENT,
   MAX_CONTAINER_ITEMS,
   MCB_MAGIC,
-  oneOfUsesVariantTag,
-  preferredOneOfType,
 } from './mcb-schema-rules.js'
 import { SchemaRegistry } from './schema-registry.js'
 import type { JsonSchema, SchemaDocument } from './schema-types.js'
@@ -110,7 +107,7 @@ export class McbDecoder {
       )
     }
 
-    const value: Record<string, unknown> = !documentIncludesFormatVersion(payloadKey)
+    const value: Record<string, unknown> = !this.registry.documentIncludesFormatVersion(payloadKey)
       ? { [payloadKey]: decoded }
       : { format_version: formatVersion, [payloadKey]: decoded }
     return {
@@ -165,7 +162,7 @@ export class McbDecoder {
           if (schema.properties !== undefined || schema.additionalProperties !== undefined) {
             return this.#decodeObject(schema, document, schemaPath)
           }
-          throw new ToolError('unsupported-schema', `Schema does not have a decodable type: ${document.id}`, {
+          throw new ToolError('unsupported-schema', `Schema does not have a decodable type: ${document.displayPath}`, {
             offset: this.#reader.offset,
             schemaPath,
           })
@@ -200,7 +197,7 @@ export class McbDecoder {
 
     const usesVariantTag =
       variants.some(variant => typeof variant['x-ordinal-index'] === 'number') ||
-      oneOfUsesVariantTag(title)
+      this.registry.oneOfUsesVariantTag(title)
 
     if (usesVariantTag) {
       const tagOffset = this.#reader.offset
@@ -222,7 +219,7 @@ export class McbDecoder {
       }
     }
 
-    const preferredType = preferredOneOfType(title)
+    const preferredType = this.registry.preferredOneOfType(title)
     if (preferredType !== undefined) {
       const preferredVariant = variants.find(variant => this.#resolvedSchemaType(variant, document) === preferredType)
       if (preferredVariant !== undefined) {
@@ -236,7 +233,7 @@ export class McbDecoder {
 
     throw new ToolError(
       'unsupported-schema',
-      `Cannot determine the binary branch of oneOf ${JSON.stringify(schema.title ?? document.id)} without x-ordinal-index`,
+      `Cannot determine the binary branch of oneOf ${JSON.stringify(schema.title ?? document.displayPath)} without x-ordinal-index`,
       { offset: this.#reader.offset, schemaPath },
     )
   }
