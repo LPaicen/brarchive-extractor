@@ -62,7 +62,11 @@ Ordinary files in directory inputs are copied unchanged unless `--format-all-jso
 
 `--schema` may point to a standard [bds-docs](https://github.com/bedrock-apis/bds-docs) export, an [LL client schema exporter](https://github.com/LPaicen/ll-client-schema-exporter) export, or any directory containing JSON Schemas. The tool prefers `metadata/json_schemas/` when present; otherwise it scans the specified directory recursively. The only schema requirement is that at least one valid JSON file has `$id`.
 
-The package-root `schema-config.json` configures payload-key aliases, versionless documents, tagged `oneOf` schemas whose exported branches omit ordinals, and normalized `oneOf` representations. `brax` reads it whenever it loads a schema registry, and the file is included in the npm package. See the [usage guide](docs/usage.md#schema-configuration) for its structure and fallback behavior.
+The runtime `dist/schema-config.json` configures schema domains, payload-key aliases, versionless documents, tagged `oneOf` schemas whose exported branches omit ordinals, and normalized `oneOf` representations. Directories in one domain share schema IDs and references. Each domain has an isolated index, so different domains can contain the same `$id`. The bundled configuration groups `client`, `client_server`, and `server` into the `minecraft` domain and gives `protocol` and `editor_studio_bridge` their own domains. `brax` reads the configuration whenever it loads a schema registry, and the file is included in the npm package. See the [usage guide](docs/usage.md#schema-configuration) for its structure and fallback behavior.
+
+During `npm run build`, the repository-root template `schema-config.json` is copied to `dist/schema-config.json`. Each build refreshes the distributed configuration. Runtime customizations go in the distributed copy.
+
+The built-in default domain ID is `*`. When `schemaDomains` omits `*`, unassigned directories join it automatically. An explicit `*` entry restricts scanning to directories assigned to any configured domain. With `"*": []`, scanning includes only directories assigned to other domains.
 
 ## Conflicts
 

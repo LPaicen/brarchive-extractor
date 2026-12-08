@@ -1,4 +1,9 @@
 {
+  "schemaDomains": {
+    "minecraft": ["client", "client_server", "server"],
+    "protocol": ["protocol"],
+    "editor_studio_bridge": ["editor_studio_bridge"]
+  },
   "documentTypes": [
     { "payloadKey": "minecraft:camera_entity", "schemaTitles": ["Camera Document"] },
     { "payloadKey": "minecraft:cubemap_settings", "schemaTitles": [] },

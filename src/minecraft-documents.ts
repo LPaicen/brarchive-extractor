@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { visit } from 'jsonc-parser'
 
 import { ToolError } from './errors.js'
 
@@ -10,6 +11,7 @@ export interface MinecraftDocumentType {
 }
 
 export interface SchemaConfig {
+  schemaDomains: ReadonlyMap<string, readonly string[]>
   documentTypes: readonly MinecraftDocumentType[]
   taggedVariantTitlesWithoutOrdinals: ReadonlySet<string>
   preferredOneOfTypes: ReadonlyMap<string, string>
@@ -20,7 +22,7 @@ export interface SchemaConfigOptions {
 }
 
 const DEFAULT_CONFIG_PATH = fileURLToPath(
-  new URL('../../schema-config.json', import.meta.url),
+  new URL('../schema-config.json', import.meta.url),
 )
 
 function normalizePayloadKey(value: string): string {
@@ -37,6 +39,65 @@ function isStringArray(value: unknown): value is string[] {
 
 function normalizeSchemaTitle(value: string): string {
   return value.trim().replaceAll('%20', ' ').toLocaleLowerCase('en-US')
+}
+
+function parseSchemaDomains(value: unknown, contents: string): ReadonlyMap<string, readonly string[]> {
+  if (value === undefined) {
+    return new Map()
+  }
+  if (!isRecord(value)) {
+    throw new ToolError('invalid-option', 'Schema configuration schemaDomains must be an object.')
+  }
+
+  const names = new Set<string>()
+  visit(contents, {
+    onObjectProperty(name, _offset, _length, _line, _character, getPath) {
+      const propertyPath = getPath()
+      if (propertyPath.length === 1 && propertyPath[0] === 'schemaDomains') {
+        const domain = name.trim()
+        if (names.has(domain)) {
+          throw new ToolError(
+            'invalid-option',
+            `Schema configuration schemaDomains contains a duplicate domain name: ${JSON.stringify(domain)}`,
+          )
+        }
+        names.add(domain)
+      }
+    },
+  })
+
+  const domains = new Map<string, readonly string[]>()
+  const assignedDirectories = new Set<string>()
+  for (const [name, directories] of Object.entries(value)) {
+    const domain = name.trim()
+    if (domain === '' || !isStringArray(directories)) {
+      throw new ToolError(
+        'invalid-option',
+        `Schema configuration schemaDomains entry ${JSON.stringify(name)} must have a non-empty name and a directory string array.`,
+      )
+    }
+
+    const normalizedDirectories: string[] = []
+    for (const directory of directories) {
+      const normalized = directory.trim().toLocaleLowerCase('en-US')
+      if (normalized === '' || normalized === '.' || normalized === '..' || /[/\\]/.test(normalized)) {
+        throw new ToolError(
+          'invalid-option',
+          `Schema configuration schemaDomains directory must be a top-level directory name: ${JSON.stringify(directory)}`,
+        )
+      }
+      if (assignedDirectories.has(normalized)) {
+        throw new ToolError(
+          'invalid-option',
+          `Schema configuration schemaDomains assigns a directory more than once: ${directory}`,
+        )
+      }
+      assignedDirectories.add(normalized)
+      normalizedDirectories.push(normalized)
+    }
+    domains.set(domain, normalizedDirectories)
+  }
+  return domains
 }
 
 function parseDocumentType(value: unknown, index: number): MinecraftDocumentType {
@@ -151,6 +212,7 @@ export async function loadSchemaConfig(
   } catch (error) {
     if (isRecord(error) && error.code === 'ENOENT') {
       return {
+        schemaDomains: new Map(),
         documentTypes: [],
         taggedVariantTitlesWithoutOrdinals: new Set(),
         preferredOneOfTypes: new Map(),
@@ -203,6 +265,7 @@ export async function loadSchemaConfig(
   }
 
   return {
+    schemaDomains: parseSchemaDomains(parsed.schemaDomains, contents),
     documentTypes,
     taggedVariantTitlesWithoutOrdinals: parseTaggedVariantTitles(
       parsed.taggedVariantTitlesWithoutOrdinals,

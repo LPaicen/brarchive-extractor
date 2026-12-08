@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { access, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 import { BRARCHIVE_MAGIC } from '../src/brarchive.js'
 import { loadSchemaConfig } from '../src/minecraft-documents.js'
 import { McbDecoder } from '../src/mcb-decoder.js'
@@ -73,6 +74,377 @@ test('Minecraft document catalog covers the symbolized MinecraftDocumentInput pa
   }
   assert.equal(config.taggedVariantTitlesWithoutOrdinals.has('particle_curve'), true)
   assert.equal(config.preferredOneOfTypes.get('color_expr'), 'array')
+  assert.deepEqual(config.schemaDomains.get('minecraft'), ['client', 'client_server', 'server'])
+  assert.deepEqual(config.schemaDomains.get('protocol'), ['protocol'])
+  assert.deepEqual(config.schemaDomains.get('editor_studio_bridge'), ['editor_studio_bridge'])
+})
+
+test('Build assets and default configuration loading use the distributed configuration', async () => {
+  const projectRoot = process.cwd()
+  const root = await mkdtemp(path.join(projectRoot, '.test-build-config-'))
+  try {
+    const scriptsDirectory = path.join(root, 'dist', 'scripts')
+    const sourceDirectory = path.join(root, 'dist', 'src')
+    const templatePath = path.join(root, 'schema-config.json')
+    const outputPath = path.join(root, 'dist', 'schema-config.json')
+    const scriptPath = path.join(scriptsDirectory, 'copy-build-assets.js')
+    const config = {
+      schemaDomains: { bundled: ['example'] },
+      documentTypes: [],
+      taggedVariantTitlesWithoutOrdinals: [],
+      preferredOneOfTypes: [],
+    }
+    await mkdir(scriptsDirectory, { recursive: true })
+    await mkdir(sourceDirectory, { recursive: true })
+    await writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module' }))
+    await writeFile(templatePath, JSON.stringify(config))
+    await writeFile(outputPath, '{stale build output')
+    await copyFile(path.join(projectRoot, 'dist', 'scripts', 'copy-build-assets.js'), scriptPath)
+    const buildRun = spawnSync(process.execPath, [scriptPath], {
+      cwd: os.tmpdir(),
+      encoding: 'utf8',
+    })
+    assert.equal(buildRun.status, 0, buildRun.stderr)
+    assert.equal(await readFile(outputPath, 'utf8'), await readFile(templatePath, 'utf8'))
+
+    for (const fileName of ['minecraft-documents.js', 'errors.js']) {
+      await copyFile(path.join(projectRoot, 'dist', 'src', fileName), path.join(sourceDirectory, fileName))
+    }
+    await writeFile(templatePath, '{invalid source template')
+    const { loadSchemaConfig: loadDistributedConfig } = await import(
+      pathToFileURL(path.join(sourceDirectory, 'minecraft-documents.js')).href
+    )
+    assert.deepEqual(
+      Object.fromEntries((await loadDistributedConfig()).schemaDomains),
+      { bundled: ['example'] },
+    )
+
+    await writeFile(outputPath, JSON.stringify({ ...config, schemaDomains: { customized: ['other'] } }))
+    assert.deepEqual(
+      Object.fromEntries((await loadDistributedConfig()).schemaDomains),
+      { customized: ['other'] },
+    )
+
+    await writeFile(templatePath, JSON.stringify(config))
+    await rm(outputPath)
+    assert.equal((await loadDistributedConfig()).schemaDomains.size, 0)
+  } finally {
+    assert.equal(path.dirname(root), projectRoot)
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('Schema configuration validates domain assignments and accepts legacy configurations', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-domain-config-'))
+  try {
+    const configPath = path.join(root, 'schema-config.json')
+    const config = JSON.parse(await readFile(path.join(process.cwd(), 'schema-config.json'), 'utf8'))
+    for (const schemaDomains of [
+      null,
+      [],
+      { minecraft: 'client' },
+      { '': ['client'] },
+      { minecraft: [''] },
+      { minecraft: ['client/nested'] },
+      { minecraft: ['client', 'CLIENT'] },
+      { minecraft: ['client'], protocol: ['CLIENT'] },
+    ]) {
+      await writeFile(configPath, JSON.stringify({ ...config, schemaDomains }))
+      await assert.rejects(loadSchemaConfig({ configPath }), /schemaDomains/)
+    }
+
+    delete config.schemaDomains
+    for (const properties of [
+      '"protocol": ["protocol"], "protocol": ["editor_studio_bridge"]',
+      String.raw`"protocol": ["protocol"], "\u0070rotocol": ["editor_studio_bridge"]`,
+      '"protocol": ["protocol"], " protocol ": ["editor_studio_bridge"]',
+      '"*": [], "*": ["extra"]',
+    ]) {
+      await writeFile(configPath, `{"schemaDomains": {${properties}}, ${JSON.stringify(config).slice(1)}`)
+      await assert.rejects(loadSchemaConfig({ configPath }), {
+        kind: 'invalid-option',
+        message: /schemaDomains contains a duplicate domain name: "(?:protocol|\*)"/,
+      })
+    }
+    await writeFile(configPath, JSON.stringify(config))
+    assert.equal((await loadSchemaConfig({ configPath })).schemaDomains.size, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('SchemaRegistry shares IDs within domains and isolates reference lookup between domains', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-domain-schema-'))
+  try {
+    const schemaRoot = path.join(root, 'metadata', 'json_schemas')
+    const configPath = path.join(root, 'schema-config.json')
+    const config = JSON.parse(await readFile(path.join(process.cwd(), 'schema-config.json'), 'utf8'))
+    const domainConfig = {
+      ...config,
+      schemaDomains: {
+        shared: ['client', 'client_server', 'server'],
+        network: ['protocol'],
+        bridge: ['editor_studio_bridge'],
+      },
+    }
+    await writeFile(configPath, JSON.stringify(domainConfig))
+    const schemas = [
+      {
+        file: 'client/root.json',
+        schema: {
+          $id: '/client/root.json',
+          title: 'domain_document',
+          type: 'object',
+          properties: { name: { $ref: '../client_server/Shared_File.json', 'x-ordinal-index': 0 } },
+          required: ['name'],
+        },
+      },
+      {
+        file: 'client_server/Shared_File.json',
+        schema: {
+          $id: '/client_server/Shared%20File.json',
+          type: 'string',
+        },
+      },
+      {
+        file: 'server/root.json',
+        schema: {
+          $id: '/server/root.json',
+          title: 'server_document',
+          $ref: '../client/root.json',
+        },
+      },
+      {
+        file: 'protocol/root.json',
+        schema: {
+          $id: '/root.json',
+          title: 'protocol_document',
+          $ref: './value.json',
+        },
+      },
+      {
+        file: 'protocol/value.json',
+        schema: {
+          $id: '/value.json',
+          type: 'integer',
+          'x-underlying-type': 'uint8',
+        },
+      },
+      {
+        file: 'editor_studio_bridge/root.json',
+        schema: {
+          $id: '/root.json',
+          title: 'bridge_document',
+          $ref: './value.json',
+        },
+      },
+      {
+        file: 'editor_studio_bridge/value.json',
+        schema: {
+          $id: '/value.json',
+          type: 'string',
+        },
+      },
+      {
+        file: 'extra/root.json',
+        schema: {
+          $id: '/extra/root.json',
+          title: 'extra_document',
+          type: 'string',
+        },
+      },
+      {
+        file: 'other/root.json',
+        schema: {
+          $id: '/other/root.json',
+          title: 'other_document',
+          $ref: '../extra/root.json',
+        },
+      },
+    ]
+    for (const entry of schemas) {
+      const filePath = path.join(schemaRoot, entry.file)
+      await mkdir(path.dirname(filePath), { recursive: true })
+      await writeFile(filePath, JSON.stringify({ ...entry.schema, 'x-format-version': '1.0.0' }))
+    }
+
+    const registry = await SchemaRegistry.load(root, { configPath })
+    const client = registry.selectRoot('domain_document', '1.0.0')
+    const server = registry.selectRoot('server_document', '1.0.0')
+    const protocol = registry.selectRoot('protocol_document', '1.0.0')
+    const bridge = registry.selectRoot('bridge_document', '1.0.0')
+    const extra = registry.selectRoot('extra_document', '1.0.0')
+    const other = registry.selectRoot('other_document', '1.0.0')
+    assert.equal(client.domain, 'shared')
+    assert.equal(server.domain, 'shared')
+    assert.equal(protocol.domain, 'network')
+    assert.equal(bridge.domain, 'bridge')
+    assert.equal(extra.domain, '*')
+    assert.equal(other.domain, '*')
+    assert.equal(registry.resolve('../extra/root.json', other).document, extra)
+    assert.equal(registry.resolve('../client/root.json', server).document, client)
+    assert.equal(registry.resolve('../client_server/Shared_File.json', client).schema.type, 'string')
+    assert.equal(registry.resolve('./value.json', protocol).schema.type, 'integer')
+    assert.equal(registry.resolve('./value.json', bridge).schema.type, 'string')
+    assert.equal(registry.resolve('/value.json', bridge).schema.type, 'string')
+    for (const [ref, document] of [
+      ['../protocol/value.json', client],
+      ['../protocol/value.json', bridge],
+      ['/value.json', client],
+      ['../client/root.json', extra],
+      ['../extra/root.json', client],
+    ] as const) {
+      assert.throws(() => registry.resolve(ref, document), /Referenced schema does not exist/)
+    }
+
+    const decoder = new McbDecoder(registry)
+    assert.deepEqual(decoder.decode(makeMcb('domain_document', mcbString('value'), [1, 0, 0])).value, {
+      format_version: '1.0.0',
+      domain_document: { name: 'value' },
+    })
+    assert.deepEqual(decoder.decode(makeMcb('protocol_document', Buffer.from([7]), [1, 0, 0])).value, {
+      format_version: '1.0.0',
+      protocol_document: 7,
+    })
+    assert.deepEqual(decoder.decode(makeMcb('bridge_document', mcbString('bridge'), [1, 0, 0])).value, {
+      format_version: '1.0.0',
+      bridge_document: 'bridge',
+    })
+
+    delete config.schemaDomains
+    await writeFile(configPath, JSON.stringify(config))
+    await assert.rejects(SchemaRegistry.load(root, { configPath }), /Duplicate schema \$id/)
+    await writeFile(configPath, JSON.stringify(domainConfig))
+    await writeFile(
+      path.join(schemaRoot, 'client_server', 'duplicate.json'),
+      JSON.stringify({ $id: '/client/root.json', type: 'string' }),
+    )
+    await assert.rejects(SchemaRegistry.load(root, { configPath }), /Duplicate schema \$id: .*domain "shared"/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('SchemaRegistry uses the built-in wildcard domain and honors explicit directory assignments', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-wildcard-domain-'))
+  try {
+    const schemaRoot = path.join(root, 'metadata', 'json_schemas')
+    const configPath = path.join(root, 'schema-config.json')
+    const config = JSON.parse(await readFile(path.join(process.cwd(), 'schema-config.json'), 'utf8'))
+    const schemas = [
+      {
+        file: 'alpha/nested/root.json',
+        schema: {
+          $id: '/alpha/nested/root.json',
+          title: 'alpha_document',
+          $ref: '../../beta/Target_File.json',
+        },
+      },
+      {
+        file: 'beta/Target_File.json',
+        schema: {
+          $id: '/beta/Target%20File.json',
+          title: 'beta_document',
+          type: 'string',
+        },
+      },
+      {
+        file: 'gamma/root.json',
+        schema: {
+          $id: '/gamma/root.json',
+          title: 'gamma_document',
+          type: 'string',
+        },
+      },
+      {
+        file: 'root.json',
+        schema: {
+          $id: '/root.json',
+          title: 'root_document',
+          type: 'string',
+        },
+      },
+    ]
+    for (const entry of schemas) {
+      const filePath = path.join(schemaRoot, entry.file)
+      await mkdir(path.dirname(filePath), { recursive: true })
+      await writeFile(filePath, JSON.stringify({ ...entry.schema, 'x-format-version': '1.0.0' }))
+    }
+
+    await writeFile(configPath, JSON.stringify({ ...config, schemaDomains: { named: ['gamma'] } }))
+    const implicit = await SchemaRegistry.load(root, { configPath })
+    const alpha = implicit.selectRoot('alpha_document', '1.0.0')
+    const beta = implicit.selectRoot('beta_document', '1.0.0')
+    assert.equal(implicit.documents.length, 4)
+    assert.equal(alpha.domain, '*')
+    assert.equal(beta.domain, '*')
+    assert.equal(implicit.selectRoot('root_document', '1.0.0').domain, '*')
+    assert.equal(implicit.selectRoot('gamma_document', '1.0.0').domain, 'named')
+    assert.equal(implicit.resolve('../../beta/Target_File.json', alpha).document, beta)
+    assert.throws(() => implicit.resolve('/gamma/root.json', alpha), /Referenced schema does not exist/)
+
+    await mkdir(path.join(schemaRoot, 'ignored', 'nested'), { recursive: true })
+    await writeFile(path.join(schemaRoot, 'ignored', 'nested', 'invalid.json'), '{invalid JSON')
+    await writeFile(path.join(schemaRoot, 'invalid.json'), '{invalid JSON')
+    await writeFile(configPath, JSON.stringify({
+      ...config,
+      schemaDomains: { '*': ['ALPHA', 'beta'], named: ['gamma'] },
+    }))
+    const explicit = await SchemaRegistry.load(root, { configPath })
+    const explicitAlpha = explicit.selectRoot('alpha_document', '1.0.0')
+    assert.equal(explicit.documents.length, 3)
+    assert.equal(explicitAlpha.domain, '*')
+    assert.equal(explicit.resolve('../../beta/Target_File.json', explicitAlpha).document.domain, '*')
+    assert.throws(() => explicit.selectRoot('root_document', '1.0.0'), /No root schema found/)
+
+    await writeFile(configPath, JSON.stringify({
+      ...config,
+      schemaDomains: { '*': ['alpha'], named: ['gamma'] },
+    }))
+    const restricted = await SchemaRegistry.load(root, { configPath })
+    assert.equal(restricted.documents.length, 2)
+    assert.throws(
+      () => restricted.resolve('../../beta/Target_File.json', restricted.selectRoot('alpha_document', '1.0.0')),
+      /Referenced schema does not exist/,
+    )
+
+    await writeFile(configPath, JSON.stringify({
+      ...config,
+      schemaDomains: { '*': [], named: ['gamma'] },
+    }))
+    const emptyWildcard = await SchemaRegistry.load(root, { configPath })
+    assert.equal(emptyWildcard.documents.length, 1)
+    assert.equal(emptyWildcard.documents[0]!.domain, 'named')
+    assert.equal(emptyWildcard.selectRoot('gamma_document', '1.0.0').domain, 'named')
+
+    await writeFile(configPath, JSON.stringify({ ...config, schemaDomains: { '*': [] } }))
+    await assert.rejects(SchemaRegistry.load(root, { configPath }), /No schemas with \$id were found/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('SchemaRegistry reports root candidates from multiple domains as ambiguous', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-domain-roots-'))
+  try {
+    for (const directory of ['protocol', 'editor_studio_bridge']) {
+      const schemaDirectory = path.join(root, directory)
+      await mkdir(schemaDirectory)
+      await writeFile(path.join(schemaDirectory, 'root.json'), JSON.stringify({
+        $id: '/root.json',
+        title: 'collision_document',
+        'x-format-version': '1.0.0',
+        type: 'string',
+      }))
+    }
+    const registry = await SchemaRegistry.load(root)
+    assert.throws(
+      () => registry.selectRoot('collision_document', '1.0.0'),
+      /ambiguous across schema domains: .*editor_studio_bridge.*protocol/,
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('SchemaRegistry loads without a schema configuration file', async () => {
@@ -92,6 +464,8 @@ test('SchemaRegistry loads without a schema configuration file', async () => {
       configPath: path.join(root, 'schema-config.json'),
     })
     assert.deepEqual(registry.documentTypes, [])
+    assert.equal(registry.schemaConfig.schemaDomains.size, 0)
+    assert.equal(registry.documents[0]!.domain, '*')
     assert.equal(registry.oneOfUsesVariantTag('particle_curve'), false)
     assert.equal(registry.preferredOneOfType('color_expr'), undefined)
     assert.throws(() => registry.selectRoot('tiers', '1.0.0'), /No root schema found/)

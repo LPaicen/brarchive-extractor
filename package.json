@@ -9,13 +9,12 @@
   "files": [
     "dist",
     "docs",
-    "schema-config.json",
     "CHANGELOG.md",
     "README.md",
     "README.zh.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node dist/scripts/copy-build-assets.js",
     "test": "npm run build && node --test dist/tests/brarchive.test.js dist/tests/mcb.test.js dist/tests/integration.test.js dist/tests/progress-speed.test.js",
     "start": "node dist/src/cli.js"
   },

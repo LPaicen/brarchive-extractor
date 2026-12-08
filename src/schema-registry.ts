@@ -18,6 +18,13 @@ export type { JsonSchema, ResolvedSchema, SchemaDocument } from './schema-types.
 
 export interface SchemaRegistryLoadOptions extends SchemaConfigOptions {}
 
+interface SchemaDomainIndex {
+  byId: Map<string, SchemaDocument>
+  byFilePath: Map<string, SchemaDocument>
+  byTitle: Map<string, SchemaDocument[]>
+  byPayloadKey: Map<string, SchemaDocument[]>
+}
+
 function normalizeId(value: string): string {
   let decoded: string
   try {
@@ -95,10 +102,19 @@ function compareVersions(left: number[], right: number[]): number {
   return 0
 }
 
-async function collectJsonFiles(directory: string): Promise<string[]> {
+async function collectJsonFiles(
+  directory: string,
+  topLevelDirectories?: ReadonlySet<string>,
+): Promise<string[]> {
   const result: string[] = []
   const entries = await readdir(directory, { withFileTypes: true })
   for (const entry of entries) {
+    if (
+      topLevelDirectories !== undefined &&
+      (!entry.isDirectory() || !topLevelDirectories.has(entry.name.toLocaleLowerCase('en-US')))
+    ) {
+      continue
+    }
     const fullPath = path.join(directory, entry.name)
     if (entry.isDirectory()) {
       result.push(...(await collectJsonFiles(fullPath)))
@@ -171,10 +187,7 @@ export class SchemaRegistry {
   readonly documents: SchemaDocument[]
   readonly documentTypes: readonly MinecraftDocumentType[]
   readonly schemaConfig: SchemaConfig
-  readonly #byId: Map<string, SchemaDocument>
-  readonly #byFilePath: Map<string, SchemaDocument>
-  readonly #byTitle: Map<string, SchemaDocument[]>
-  readonly #byPayloadKey: Map<string, SchemaDocument[]>
+  readonly #domains: Map<string, SchemaDomainIndex>
 
   private constructor(
     rootPath: string,
@@ -187,23 +200,31 @@ export class SchemaRegistry {
     this.documents = documents
     this.schemaConfig = schemaConfig
     this.documentTypes = schemaConfig.documentTypes
-    this.#byId = new Map()
-    this.#byFilePath = new Map()
-    this.#byTitle = new Map()
-    this.#byPayloadKey = new Map()
+    this.#domains = new Map()
 
     for (const document of documents) {
-      if (this.#byId.has(document.id)) {
-        throw new ToolError('unsupported-schema', `Duplicate schema $id: ${document.displayPath}`)
+      const domain = this.#domains.get(document.domain) ?? {
+        byId: new Map<string, SchemaDocument>(),
+        byFilePath: new Map<string, SchemaDocument>(),
+        byTitle: new Map<string, SchemaDocument[]>(),
+        byPayloadKey: new Map<string, SchemaDocument[]>(),
       }
-      this.#byId.set(document.id, document)
-      this.#byFilePath.set(filePathKey(document.filePath), document)
+      this.#domains.set(document.domain, domain)
+      const existing = domain.byId.get(document.id)
+      if (existing !== undefined) {
+        throw new ToolError(
+          'unsupported-schema',
+          `Duplicate schema $id: ${document.displayPath} in domain ${JSON.stringify(document.domain)} (${existing.filePath} and ${document.filePath})`,
+        )
+      }
+      domain.byId.set(document.id, document)
+      domain.byFilePath.set(filePathKey(document.filePath), document)
 
       if (document.title !== undefined) {
         const key = normalizeTitle(document.title)
-        const values = this.#byTitle.get(key) ?? []
+        const values = domain.byTitle.get(key) ?? []
         values.push(document)
-        this.#byTitle.set(key, values)
+        domain.byTitle.set(key, values)
       }
     }
 
@@ -211,10 +232,11 @@ export class SchemaRegistry {
   }
 
   #addPayloadSchema(payloadKey: string, document: SchemaDocument): void {
+    const domain = this.#domains.get(document.domain)!
     const key = normalizeTitle(payloadKey)
-    const values = this.#byPayloadKey.get(key) ?? []
+    const values = domain.byPayloadKey.get(key) ?? []
     values.push(document)
-    this.#byPayloadKey.set(key, values)
+    domain.byPayloadKey.set(key, values)
   }
 
   #indexEnvelopePayloadSchemas(): void {
@@ -265,12 +287,21 @@ export class SchemaRegistry {
     const standardSchemaDirectory = path.join(rootPath, 'metadata', 'json_schemas')
     const schemaDirectory = (await isDirectory(standardSchemaDirectory)) ? standardSchemaDirectory : rootPath
 
+    const domainByDirectory = new Map<string, string>()
+    for (const [domain, directories] of schemaConfig.schemaDomains) {
+      for (const directory of directories) {
+        domainByDirectory.set(directory, domain)
+      }
+    }
+    const topLevelDirectories = schemaConfig.schemaDomains.has('*')
+      ? new Set(domainByDirectory.keys())
+      : undefined
     const optionalMetadataFiles = new Set(
       ['exist.json', 'contents.json', 'export-report.json'].map(fileName =>
         path.join(rootPath, fileName).toLocaleLowerCase('en-US'),
       ),
     )
-    const files = (await collectJsonFiles(schemaDirectory)).filter(
+    const files = (await collectJsonFiles(schemaDirectory, topLevelDirectories)).filter(
       filePath => !optionalMetadataFiles.has(filePath.toLocaleLowerCase('en-US')),
     )
     const documents: SchemaDocument[] = []
@@ -284,8 +315,11 @@ export class SchemaRegistry {
       if (typeof schema.$id !== 'string') {
         continue
       }
+      const relativePath = path.relative(schemaDirectory, filePath)
+      const directory = path.dirname(relativePath).split(path.sep)[0]!.toLocaleLowerCase('en-US')
       documents.push({
         filePath,
+        domain: domainByDirectory.get(directory) ?? '*',
         id: normalizeId(schema.$id),
         displayPath: displayPath(schema.$id, filePath),
         title: typeof schema.title === 'string' ? schema.title : undefined,
@@ -318,22 +352,33 @@ export class SchemaRegistry {
 
   selectRoot(payloadKey: string, mcbFormatVersion: string): SchemaDocument {
     const normalizedPayloadKey = normalizeTitle(payloadKey)
-    const envelopeCandidates = this.#byPayloadKey.get(normalizedPayloadKey) ?? []
     const titles = schemaTitleCandidates(this.documentTypes, payloadKey)
-    const titleCandidates = titles.flatMap(title => this.#byTitle.get(normalizeTitle(title)) ?? [])
     const configuredTitles = this.minecraftDocumentType(payloadKey)?.schemaTitles ?? []
-    const configuredCandidates = configuredTitles.flatMap(
-      title => this.#byTitle.get(normalizeTitle(title)) ?? [],
-    )
-    const candidates = uniqueDocuments(
-      envelopeCandidates.length > 0
-        ? [...envelopeCandidates, ...configuredCandidates]
-        : configuredTitles.length > 0
-          ? configuredCandidates
-          : titleCandidates,
-    )
+    const candidates: SchemaDocument[] = []
+    for (const domain of this.#domains.values()) {
+      const envelopeCandidates = domain.byPayloadKey.get(normalizedPayloadKey) ?? []
+      const titleCandidates = titles.flatMap(title => domain.byTitle.get(normalizeTitle(title)) ?? [])
+      const configuredCandidates = configuredTitles.flatMap(
+        title => domain.byTitle.get(normalizeTitle(title)) ?? [],
+      )
+      candidates.push(...uniqueDocuments(
+        envelopeCandidates.length > 0
+          ? [...envelopeCandidates, ...configuredCandidates]
+          : configuredTitles.length > 0
+            ? configuredCandidates
+            : titleCandidates,
+      ))
+    }
     if (candidates.length === 0) {
       throw new ToolError('missing-schema', `No root schema found for payload key ${JSON.stringify(payloadKey)}`)
+    }
+
+    const domains = new Set(candidates.map(document => document.domain))
+    if (domains.size > 1) {
+      throw new ToolError(
+        'unsupported-schema',
+        `Root schema for payload key ${JSON.stringify(payloadKey)} is ambiguous across schema domains: ${[...domains].map(domain => JSON.stringify(domain)).join(', ')}`,
+      )
     }
 
     const target = parseNumericVersion(mcbFormatVersion)
@@ -372,17 +417,18 @@ export class SchemaRegistry {
     let document = currentDocument
 
     if (referencePart !== '') {
+      const domain = this.#domains.get(currentDocument.domain)
       const base = path.posix.dirname(currentDocument.id)
       const id = normalizeId(referencePart.startsWith('/') ? referencePart : path.posix.join(base, referencePart))
-      let found = this.#byId.get(id)
+      let found = domain?.byId.get(id)
       if (found === undefined) {
         const physicalPath = referencedFilePath(referencePart, currentDocument.filePath)
-        found = physicalPath === undefined ? undefined : this.#byFilePath.get(filePathKey(physicalPath))
+        found = physicalPath === undefined ? undefined : domain?.byFilePath.get(filePathKey(physicalPath))
       }
       if (found === undefined) {
         throw new ToolError(
           'missing-schema',
-          `Referenced schema does not exist: ${ref} (from ${currentDocument.displayPath})`,
+          `Referenced schema does not exist: ${ref} (from ${currentDocument.displayPath}, domain ${JSON.stringify(currentDocument.domain)})`,
         )
       }
       document = found
