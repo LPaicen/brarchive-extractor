@@ -8,7 +8,7 @@ import {
   SyntaxKind,
   type ParseError,
 } from 'jsonc-parser'
-import type { JsonFormat, RunOptions } from '../runner/types.js'
+import type { JsonFormat, RunOptions } from './types.js'
 
 export interface JsonOutputSettings {
   format: JsonFormat

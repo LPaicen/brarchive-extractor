@@ -1,4 +1,4 @@
-import type { Brarchive, BrarchiveEntry } from '../archive/brarchive.js'
+import type { Brarchive, BrarchiveEntry } from '../core/archive/brarchive.js'
 import type { ToolError } from '../diagnostics/index.js'
 
 export interface PlannedArchive {

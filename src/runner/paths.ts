@@ -1,7 +1,7 @@
 import { mkdir, readdir, rm, rmdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createToolError } from '../diagnostics/index.js'
-import type { BrarchiveEntry } from '../archive/brarchive.js'
+import type { BrarchiveEntry } from '../core/archive/brarchive.js'
 import type { ContentFilter } from './plans.js'
 
 export function isJsonPath(value: string): boolean {
@@ -103,9 +103,9 @@ export function outputRootPath(
     return path.join(path.dirname(inputPath), path.basename(inputPath, path.extname(inputPath)))
   }
   if (directoryMode) {
-    return path.join(path.dirname(inputPath), `${path.basename(inputPath)}_unpacked`)
+    return path.join(path.dirname(inputPath), `${path.basename(inputPath)}.unpacked`)
   }
-  const baseName = `${path.basename(inputPath, path.extname(inputPath))}_unpacked`
+  const baseName = `${path.basename(inputPath, path.extname(inputPath))}.unpacked`
   return path.join(path.dirname(inputPath), baseName)
 }
 

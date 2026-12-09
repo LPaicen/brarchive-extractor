@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import type { SchemaConfig } from '../src/config/types.js'
-import { ConfigVersionRegistry, compareConfigVersions, type ConfigFormat } from '../src/config/version/registry.js'
+import type { SchemaConfig } from '../../src/config/types.js'
+import { ConfigVersionRegistry, compareConfigVersions, type ConfigFormat } from '../../src/config/version/registry.js'
 
 function emptyConfig(version: string): SchemaConfig {
   return { version, schemaDomains: new Map(), parsingStrategies: new Map() }

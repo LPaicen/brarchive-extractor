@@ -8,5 +8,5 @@ tools/*/tests/
 tools/**/config.ini
 .test-*/
 tests/input/
-tests/input_unpacked/
+tests/input.unpacked/
 tests/schemas/

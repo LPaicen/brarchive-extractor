@@ -3,10 +3,10 @@ import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
-import { isMcb, parseBrarchive } from '../src/archive/brarchive.js'
-import { ToolError } from '../src/diagnostics/errors.js'
-import { McbDecoder } from '../src/mcb/decoder.js'
-import { SchemaRegistry } from '../src/schema/registry.js'
+import { isMcb, parseBrarchive } from '../../src/core/archive/brarchive.js'
+import { ToolError } from '../../src/diagnostics/errors.js'
+import { McbDecoder } from '../../src/core/mcb/decoder.js'
+import { SchemaRegistry } from '../../src/core/schema/registry.js'
 
 const fixtureInput = path.resolve(process.cwd(), 'tests', 'input')
 const fixtureSchemas = path.resolve(process.cwd(), 'tests', 'schemas')

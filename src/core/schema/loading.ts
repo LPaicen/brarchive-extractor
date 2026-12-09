@@ -1,6 +1,6 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { createToolError } from '../diagnostics/index.js'
+import { createToolError } from '../../diagnostics/index.js'
 import type { JsonSchema, SchemaDocument } from './types.js'
 
 export function normalizeId(value: string): string {

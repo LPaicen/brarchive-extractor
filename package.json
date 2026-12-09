@@ -1,21 +1,23 @@
 {
   "name": "brarchive-extractor",
-  "version": "0.2.4",
+  "version": "0.2.5",
+  "private": true,
   "description": "Unpack Minecraft Bedrock brarchive files and restore MCB documents with schemas.",
   "type": "module",
   "bin": {
     "brax": "dist/src/cli.js"
   },
   "files": [
-    "dist",
-    "docs",
+    "dist/src",
+    "dist/schema-config.json",
     "CHANGELOG.md",
-    "README.md",
-    "README.zh.md"
+    "README.md"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node dist/scripts/copy-build-assets.js",
-    "test": "npm run build && node --import ./dist/tests/setup.js --test dist/tests/brarchive.test.js dist/tests/mcb.test.js dist/tests/array-length.test.js dist/tests/config-version.test.js dist/tests/integration.test.js dist/tests/progress-speed.test.js",
+    "build": "node scripts/clean-build.mjs && tsc -p tsconfig.json && node dist/scripts/copy-build-assets.js",
+    "pack:npm": "npm run build && node dist/scripts/npm-package.js pack",
+    "publish:npm": "npm run build && node dist/scripts/npm-package.js publish",
+    "test": "npm run build && node dist/scripts/test.js",
     "start": "node dist/src/cli.js"
   },
   "keywords": [

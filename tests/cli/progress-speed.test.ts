@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatProgressSpeed, ProgressSpeedTracker } from '../src/progress/progress-speed.js'
+import { formatProgressSpeed, ProgressSpeedTracker } from '../../src/cli/progress-speed.js'
 
 test('ProgressSpeedTracker reports a sliding-window item rate', () => {
   const tracker = new ProgressSpeedTracker(5_000)

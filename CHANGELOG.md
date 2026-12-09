@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.2.5](https://github.com/LPaicen/brarchive-extractor/compare/v0.2.4...v0.2.5) (2026-12-10)
+
+### CLI Improvements
+
+- Use `<archive-name>.unpacked` as the default output directory for single archives and
+`<directory-name>.unpacked` for directory inputs.
+- Simplify the final extraction summary to show the total conflict count.
+
+### Documentation
+
+- Update English and Chinese installation instructions and output path examples.
+
+### Upgrade Notes
+
+- Scripts that use the default output path should use the `.unpacked` suffix.
+
 ## [0.2.4](https://github.com/LPaicen/brarchive-extractor/compare/v0.2.2...v0.2.4) (2026-12-10)
 
 ### Schema Domains and Configuration

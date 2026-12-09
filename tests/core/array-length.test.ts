@@ -3,10 +3,11 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test, { type TestContext } from 'node:test'
-import { loadSchemaConfig, strategyForDomain } from '../src/config/schema-config.js'
-import { McbDecoder } from '../src/mcb/decoder.js'
-import { SchemaRegistry } from '../src/schema/registry.js'
-import type { JsonSchema } from '../src/schema/types.js'
+import { loadSchemaConfig, strategyForDomain } from '../../src/config/schema-config.js'
+import { McbDecoder } from '../../src/core/mcb/decoder.js'
+import { SchemaRegistry } from '../../src/core/schema/registry.js'
+import type { JsonSchema } from '../../src/core/schema/types.js'
+import { makeMcb } from '../helpers/binary.js'
 
 const byte: JsonSchema = { type: 'integer', 'x-underlying-type': 'uint8' }
 const pair: JsonSchema = { type: 'array', items: byte, minItems: 2, maxItems: 2 }
@@ -19,16 +20,6 @@ function objectSchema(properties: Record<string, JsonSchema>): JsonSchema {
     )),
     required: Object.keys(properties),
   }
-}
-
-function mcb(payload: number[]): Buffer {
-  const header = Buffer.alloc(10)
-  header.writeUInt32LE(0x42434d7f)
-  header.writeUInt16LE(1, 4)
-  header.writeUInt16LE(26, 6)
-  header.writeUInt16LE(30, 8)
-  const key = Buffer.from('array_document')
-  return Buffer.concat([header, Buffer.from([0, 0, key.length]), key, Buffer.from(payload)])
 }
 
 async function fixture(context: TestContext, schema: JsonSchema, extra: Record<string, JsonSchema> = {}) {
@@ -51,7 +42,7 @@ async function fixture(context: TestContext, schema: JsonSchema, extra: Record<s
     return SchemaRegistry.load(schemaRoot, { configPath })
   }
   const decode = (registry: SchemaRegistry, payload: number[]) =>
-    new McbDecoder(registry).decode(mcb(payload)).value.array_document
+    new McbDecoder(registry).decode(makeMcb('array_document', Buffer.from(payload))).value.array_document
   return { root, schemaRoot, configPath, configure, decode }
 }
 

@@ -1,4 +1,4 @@
-import { createToolError } from '../diagnostics/index.js'
+import { createToolError } from '../../diagnostics/index.js'
 import path from 'node:path'
 
 export const BRARCHIVE_MAGIC = Buffer.from([0x7d, 0x27, 0x25, 0xb1, 0xa0, 0x52, 0x70, 0x26])

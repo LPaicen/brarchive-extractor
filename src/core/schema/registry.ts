@@ -1,4 +1,4 @@
-import { createToolError } from '../diagnostics/index.js'
+import { createToolError } from '../../diagnostics/index.js'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import {
@@ -10,8 +10,8 @@ import {
   type MinecraftDocumentType,
   type ParsingStrategy,
 } from './documents.js'
-import { loadSchemaConfig, strategyForDomain } from '../config/schema-config.js'
-import type { SchemaConfig, SchemaConfigOptions } from '../config/types.js'
+import { loadSchemaConfig, strategyForDomain } from '../../config/schema-config.js'
+import type { SchemaConfig, SchemaConfigOptions } from '../../config/types.js'
 import type { JsonSchema, ResolvedSchema, SchemaDocument } from './types.js'
 import { ArrayLengthStrategies } from './array-length.js'
 import {

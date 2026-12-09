@@ -1,6 +1,6 @@
-import { createToolError } from '../diagnostics/index.js'
+import { createToolError } from '../../diagnostics/index.js'
 import { BinaryReader } from './binary-reader.js'
-import { ToolError } from '../diagnostics/errors.js'
+import { ToolError } from '../../diagnostics/errors.js'
 import {
   BETA_VERSION_COMPONENT,
   MAX_CONTAINER_ITEMS,

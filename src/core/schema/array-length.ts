@@ -1,7 +1,7 @@
 import { query, type JsonValue } from 'jsonpath-rfc9535'
 import parse, { type JsonPathQuery } from 'jsonpath-rfc9535/parser'
-import type { ArrayLengthPath, SchemaConfig } from '../config/types.js'
-import { createToolError, reportWarning, ToolError } from '../diagnostics/index.js'
+import type { ArrayLengthPath, SchemaConfig } from '../../config/types.js'
+import { createToolError, reportWarning, ToolError } from '../../diagnostics/index.js'
 import { normalizeId } from './loading.js'
 import type { JsonSchema, ResolvedSchema, SchemaDocument } from './types.js'
 

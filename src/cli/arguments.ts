@@ -1,9 +1,8 @@
 import { createToolError } from '../diagnostics/index.js'
-import path from 'node:path'
 import type { IndentCharacter, JsonFormat, RunOptions } from '../runner.js'
 import { paint, stdoutColor } from './colors.js'
 
-const VERSION = '0.2.4'
+const VERSION = '0.2.5'
 
 interface CliOptions extends RunOptions {
   verbose: boolean
@@ -25,7 +24,7 @@ ${option('-d, --directory', 'Directory mode; process all .brarchive files')}
 ${option('-r, --recursive', 'Scan directories recursively (default)')}
 ${option('    --no-recursive', 'Scan only the specified directory')}
 ${option('-s, --schema <path>', 'Schema root; bds-docs layout or a recursive schema directory')}
-${option('-o, --output <path>', 'Output root; defaults to <input>_unpacked beside the input')}
+${option('-o, --output <path>', 'Output root; defaults to <input>.unpacked beside the input')}
 ${option('-w, --overwrite', 'Overwrite existing output files; incompatible with --force')}
 ${option('-f, --force', 'Clear output first; incompatible with --overwrite and --in-place')}
 ${option('-p, --report', 'Write .brarchive-report.json for each archive')}

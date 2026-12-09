@@ -3,6 +3,7 @@
   <p>
     <a href="https://github.com/LPaicen/brarchive-extractor"><img src="https://img.shields.io/badge/GitHub-LPaicen%2Fbrarchive--extractor-181717?logo=github" alt="GitHub repository"></a>
     <a href="https://github.com/LPaicen/brarchive-extractor/releases"><img src="https://img.shields.io/github/package-json/v/LPaicen/brarchive-extractor?label=version" alt="Version"></a>
+    <a href="https://www.npmjs.com/package/brarchive-extractor"><img src="https://img.shields.io/npm/v/brarchive-extractor?logo=npm" alt="npm version"></a>
     <a href="https://github.com/LPaicen/brarchive-extractor/blob/main/LICENSE"><img src="https://img.shields.io/github/license/LPaicen/brarchive-extractor" alt="License"></a>
   </p>
   <p>
@@ -18,12 +19,11 @@ The tool validates archive bounds, path traversal, output conflicts, and trailin
 
 ## Installation
 
-Node.js 20 or newer is required:
+Node.js 20 or newer is required.
 
 ```powershell
-npm install
-npm run build
-npm link
+npm install -g brarchive-extractor
+brax --help
 ```
 
 ## Basic Usage
@@ -46,7 +46,7 @@ Process a directory recursively:
 brax ./input --schema ./bds-schema
 ```
 
-Results normally go to `<input-name>_unpacked` beside the input. Use `--output` to select another output root, or `--in-place` to write directly into the source layout:
+Results normally go to `<input-name>.unpacked` beside the input. Use `--output` to select another output root, or `--in-place` to write directly into the source layout:
 
 ```powershell
 brax ./input --in-place --schema ./bds-schema

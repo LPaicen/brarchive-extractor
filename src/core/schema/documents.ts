@@ -1,6 +1,6 @@
-import { loadSchemaConfig } from '../config/schema-config.js'
-import { normalizePayload, normalizeTitle } from '../config/values.js'
-import type { MinecraftDocumentType, ParsingStrategy } from '../config/types.js'
+import { loadSchemaConfig } from '../../config/schema-config.js'
+import { normalizePayload, normalizeTitle } from '../../config/values.js'
+import type { MinecraftDocumentType, ParsingStrategy } from '../../config/types.js'
 
 export {
   loadSchemaConfig,
@@ -9,7 +9,7 @@ export {
   type ParsingStrategy,
   type SchemaConfig,
   type SchemaConfigOptions,
-} from '../config/schema-config.js'
+} from '../../config/schema-config.js'
 
 export function minecraftDocumentType(
   documentTypes: readonly MinecraftDocumentType[],
@@ -46,7 +46,7 @@ export function preferredOneOfType(strategy: ParsingStrategy, title: string): st
   return strategy.preferredOneOfTypes.get(normalizeTitle(title))
 }
 
-export async function loadMinecraftDocumentTypes(options: import('../config/types.js').SchemaConfigOptions = {}): Promise<readonly MinecraftDocumentType[]> {
+export async function loadMinecraftDocumentTypes(options: import('../../config/types.js').SchemaConfigOptions = {}): Promise<readonly MinecraftDocumentType[]> {
   const config = await loadSchemaConfig(options)
   return [...config.parsingStrategies.values()].flatMap(strategy => strategy.documentTypes)
 }

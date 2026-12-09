@@ -4,7 +4,7 @@
 
 The user configuration is stored at `~/.brax/schema-config.json` on all supported operating systems. On Windows this normally expands to `%USERPROFILE%\.brax\schema-config.json`. Set the `BRAX_HOME` environment variable to select a different directory. The configuration file inside that directory is named `schema-config.json`.
 
-`npm run build` copies the repository-root template to `dist/schema-config.json`, which is included in the npm package. The first configuration load initializes the user file from this distributed template. Initialization publishes a complete file atomically and preserves a file created by another process. Subsequent loads read the user file, including after npm updates or reinstalls. Edit the user file to customize the tool. All installations using the same configuration directory share it.
+The installed package includes a default configuration template at `dist/schema-config.json`. The first configuration load initializes the user file from this template. Initialization publishes a complete file atomically and preserves a file created by another process. Subsequent loads read the user file, including after npm updates or reinstalls. Edit the user file to customize the tool. All installations using the same configuration directory share it.
 
 Supported older user files are upgraded in memory through the version migration chain. Existing file contents and formatting are preserved on disk. New template entries become available in the distributed `dist/schema-config.json` and can be incorporated into a customized user file.
 

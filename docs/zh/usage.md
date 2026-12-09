@@ -8,7 +8,16 @@
 
 ## 安装
 
-运行环境要求 Node.js 20 或更高版本：
+运行环境要求 Node.js 20 或更高版本。
+
+```powershell
+npm install -g brarchive-extractor
+brax --help
+```
+
+### 从源码构建
+
+开发时在仓库根目录运行以下命令。
 
 ```powershell
 npm install
@@ -16,7 +25,7 @@ npm run build
 npm link
 ```
 
-不执行 `npm link` 时可以直接运行：
+也可以直接运行构建后的入口。
 
 ```powershell
 node .\dist\src\cli.js --help
@@ -46,18 +55,18 @@ brax .\input --schema .\bds-schema
 
 ## 输出目录映射
 
-单归档默认输出到归档旁边的 `<归档名>_unpacked`：
+单归档默认输出到归档旁边的 `<归档名>.unpacked`：
 
 ```text
 C:/packs/entities.brarchive
-  -> C:/packs/entities_unpacked/zombie.json
+  -> C:/packs/entities.unpacked/zombie.json
 ```
 
-目录输入默认输出到输入目录旁边的 `<输入目录名>_unpacked`，不会写入输入树：
+目录输入默认输出到输入目录旁边的 `<输入目录名>.unpacked`，不会写入输入树：
 
 ```text
 tests/input/vanilla/__brarchive/entities.brarchive
-  -> tests/input_unpacked/vanilla/__brarchive/entities/agent.json
+  -> tests/input.unpacked/vanilla/__brarchive/entities/agent.json
 ```
 
 归档内部条目的相对路径和文件名保持不变。目录输入中的普通文件也按相对路径复制到输出根；其中包括 JSON、NBT、图片和其他非 JSON 文件。`--mcb-only` 模式只保留魔数为 MCB 的归档条目和普通源文件。`--json-only` 会在此基础上保留文件名以 `.json` 结尾的内容（不区分大小写），其他内容全部忽略。这两个筛选参数不能同时使用。
@@ -76,7 +85,7 @@ brax .\input --output .\result
 
 ## 原位写入
 
-`--in-place` 不创建 `_unpacked` 输出根，而是直接写入源结构：
+`--in-place` 不创建 `.unpacked` 输出根，而是直接写入源结构：
 
 ```powershell
 brax .\input --in-place --schema .\bds-schema

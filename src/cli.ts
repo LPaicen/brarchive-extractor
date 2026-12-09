@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline/promises'
 import { toToolError, reportError, reportWarning } from './diagnostics/index.js'
 import { parseArguments } from './cli/arguments.js'
 import { paint, stdoutColor, stderrColor } from './cli/colors.js'
-import { formatProgressSpeed, ProgressSpeedTracker } from './progress/progress-speed.js'
+import { formatProgressSpeed, ProgressSpeedTracker } from './cli/progress-speed.js'
 import {
   run,
   type ArchiveReport,
@@ -211,8 +211,6 @@ function printSummary(summary: RunSummary, showListHint: boolean): void {
   totals.copiedEntries += summary.sourceFiles.copiedFiles
   totals.skippedEntries += summary.sourceFiles.skippedFiles
   totals.conflictSkippedEntries += summary.sourceFiles.conflictSkippedFiles
-  const keptConflicts = summary.conflictsResolved.filter(conflict => conflict.action === 'keep').length
-  const writtenConflicts = summary.conflictsResolved.length - keptConflicts
   const completionStatus = summaryCompletionStatus(summary)
   const hasIssues = summary.archiveErrors > 0 || summary.failures.length > 0
   const entrySummary =
@@ -230,7 +228,7 @@ function printSummary(summary: RunSummary, showListHint: boolean): void {
   Archives: ${summary.archives.length}/${summary.totalArchives}, entries: ${entrySummary}
   MCB: ${totals.mcbEntries}, restored: ${paint(String(totals.restoredMcb), 'green', stdoutColor)}, failed: ${paint(String(totals.failedMcb), totals.failedMcb === 0 ? 'green' : 'red', stdoutColor)}
   JSON formatted: ${totals.formattedJson}, failed: ${paint(String(totals.failedJson), totals.failedJson === 0 ? 'green' : 'red', stdoutColor)}, copied: ${totals.copiedEntries}, skipped: ${totals.skippedEntries}
-  Conflicts: ${summary.conflictsDetected}, kept existing: ${keptConflicts}, coexist/overwrite: ${writtenConflicts}`)
+  Conflicts: ${summary.conflictsDetected}`)
 
   if (summary.schemaRoot === undefined) {
     console.log(`  ${paint('Schema:', 'cyan', stdoutColor)} not specified`)

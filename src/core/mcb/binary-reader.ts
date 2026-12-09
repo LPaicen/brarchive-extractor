@@ -1,4 +1,4 @@
-import { createToolError } from '../diagnostics/index.js'
+import { createToolError } from '../../diagnostics/index.js'
 
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 

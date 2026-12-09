@@ -3,6 +3,7 @@
   <p>
     <a href="https://github.com/LPaicen/brarchive-extractor"><img src="https://img.shields.io/badge/GitHub-LPaicen%2Fbrarchive--extractor-181717?logo=github" alt="GitHub 仓库"></a>
     <a href="https://github.com/LPaicen/brarchive-extractor/releases"><img src="https://img.shields.io/github/package-json/v/LPaicen/brarchive-extractor?label=version" alt="版本"></a>
+    <a href="https://www.npmjs.com/package/brarchive-extractor"><img src="https://img.shields.io/npm/v/brarchive-extractor?logo=npm" alt="npm 版本"></a>
     <a href="https://github.com/LPaicen/brarchive-extractor/blob/main/LICENSE"><img src="https://img.shields.io/github/license/LPaicen/brarchive-extractor" alt="许可证"></a>
   </p>
   <p>
@@ -18,12 +19,11 @@
 
 ## 安装
 
-需要 Node.js 20 或更高版本：
+需要 Node.js 20 或更高版本。
 
 ```powershell
-npm install
-npm run build
-npm link
+npm install -g brarchive-extractor
+brax --help
 ```
 
 ## 基本使用
@@ -46,7 +46,7 @@ brax .\entities.brarchive --schema .\bds-schema
 brax .\input --schema .\bds-schema
 ```
 
-默认结果写入输入旁边的 `<输入名>_unpacked`。可以使用 `--output` 指定输出根，或使用 `--in-place` 直接写入源结构：
+默认结果写入输入旁边的 `<输入名>.unpacked`。可以使用 `--output` 指定输出根，或使用 `--in-place` 直接写入源结构：
 
 ```powershell
 brax .\input --in-place --schema .\bds-schema

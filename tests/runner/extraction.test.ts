@@ -3,51 +3,8 @@ import { spawnSync } from 'node:child_process'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
-import { BRARCHIVE_MAGIC, parseBrarchive } from '../src/archive/brarchive.js'
-import { run, type ProgressInfo } from '../src/runner.js'
-
-function makeArchive(entries: Array<{ name: string; payload: Buffer }>): Buffer {
-  const tableSize = entries.length * 256
-  const dataSize = entries.reduce((sum, entry) => sum + entry.payload.length, 0)
-  const result = Buffer.alloc(16 + tableSize + dataSize)
-  BRARCHIVE_MAGIC.copy(result)
-  result.writeUInt32LE(entries.length, 8)
-  result.writeUInt32LE(1, 12)
-
-  let dataOffset = 0
-  for (const [index, entry] of entries.entries()) {
-    const recordOffset = 16 + index * 256
-    const name = Buffer.from(entry.name, 'utf8')
-    result[recordOffset] = name.length
-    name.copy(result, recordOffset + 1)
-    result.writeUInt32LE(dataOffset, recordOffset + 248)
-    result.writeUInt32LE(entry.payload.length, recordOffset + 252)
-    entry.payload.copy(result, 16 + tableSize + dataOffset)
-    dataOffset += entry.payload.length
-  }
-  return result
-}
-
-test('parseBrarchive extracts indexed payloads', () => {
-  const archive = parseBrarchive(
-    makeArchive([
-      { name: 'one.json', payload: Buffer.from('one') },
-      { name: 'nested/two.bin', payload: Buffer.from([1, 2, 3]) },
-    ]),
-  )
-  assert.equal(archive.version, 1)
-  assert.deepEqual(
-    archive.entries.map(entry => [entry.name, [...entry.payload]]),
-    [
-      ['one.json', [111, 110, 101]],
-      ['nested/two.bin', [1, 2, 3]],
-    ],
-  )
-})
-
-test('parseBrarchive rejects path traversal', () => {
-  assert.throws(() => parseBrarchive(makeArchive([{ name: '../escape', payload: Buffer.alloc(0) }])), /path traversal/)
-})
+import { run, type ProgressInfo } from '../../src/runner.js'
+import { makeArchive } from '../helpers/binary.js'
 
 test('run controls overwrite, force clearing, reports, and progress events', async () => {
   const temporaryRoot = await mkdtemp(path.join(process.cwd(), '.test-runner-'))
@@ -133,122 +90,6 @@ test('run controls overwrite, force clearing, reports, and progress events', asy
       { encoding: 'utf8' },
     )
     assert.equal(overwrittenCliRun.status, 0, overwrittenCliRun.stderr)
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('run formats non-MCB JSON only when requested', async () => {
-  const temporaryRoot = await mkdtemp(path.join(process.cwd(), '.test-json-format-'))
-  try {
-    const archivePath = path.join(temporaryRoot, 'json.brarchive')
-    const originalJson = '{\n    "name": "sample",\n    "values": [1, 2]\n}\n'
-    const commentedJson =
-      '{\n    // line comment\n    "name": /* block comment */ "sample",\n    "values": [1, 2]\n}\n'
-    await writeFile(
-      archivePath,
-      makeArchive([
-        { name: 'data.json', payload: Buffer.from(originalJson) },
-        { name: 'commented.json', payload: Buffer.from(commentedJson) },
-        { name: 'data.txt', payload: Buffer.from(originalJson) },
-      ]),
-    )
-
-    const untouchedOutput = path.join(temporaryRoot, 'untouched')
-    await run({ inputPath: archivePath, outputPath: untouchedOutput, jsonFormat: 'compact' })
-    assert.equal(await readFile(path.join(untouchedOutput, 'data.json'), 'utf8'), originalJson)
-    assert.equal(await readFile(path.join(untouchedOutput, 'commented.json'), 'utf8'), commentedJson)
-    assert.equal(await readFile(path.join(untouchedOutput, 'data.txt'), 'utf8'), originalJson)
-
-    const compactOutput = path.join(temporaryRoot, 'compact')
-    const compactRun = await run({
-      inputPath: archivePath,
-      outputPath: compactOutput,
-      jsonFormat: 'compact',
-      formatAllJson: true,
-    })
-    assert.equal(await readFile(path.join(compactOutput, 'data.json'), 'utf8'), '{"name":"sample","values":[1,2]}')
-    assert.equal(
-      await readFile(path.join(compactOutput, 'commented.json'), 'utf8'),
-      '{// line comment\n"name":/* block comment */"sample","values":[1,2]}',
-    )
-    assert.equal(await readFile(path.join(compactOutput, 'data.txt'), 'utf8'), originalJson)
-    assert.equal(compactRun.archives[0]!.formattedJson, 2)
-
-    const tabOutput = path.join(temporaryRoot, 'tabs')
-    await run({
-      inputPath: archivePath,
-      outputPath: tabOutput,
-      formatAllJson: true,
-      indentSize: 1,
-      indentCharacter: 'tab',
-    })
-    assert.equal(
-      await readFile(path.join(tabOutput, 'data.json'), 'utf8'),
-      '{\n\t"name": "sample",\n\t"values": [\n\t\t1,\n\t\t2\n\t]\n}\n',
-    )
-    assert.equal(
-      await readFile(path.join(tabOutput, 'commented.json'), 'utf8'),
-      '{\n\t// line comment\n\t"name": /* block comment */ "sample",\n\t"values": [\n\t\t1,\n\t\t2\n\t]\n}\n',
-    )
-
-    const cliPath = path.join(process.cwd(), 'dist', 'src', 'cli.js')
-    const cliOutput = path.join(temporaryRoot, 'cli-compact')
-    const cliRun = spawnSync(process.execPath, [cliPath, archivePath, '-o', cliOutput, '-j', 'compact', '-J'], {
-      encoding: 'utf8',
-    })
-    assert.equal(cliRun.status, 0, cliRun.stderr)
-    assert.equal(await readFile(path.join(cliOutput, 'data.json'), 'utf8'), '{"name":"sample","values":[1,2]}')
-    assert.equal(
-      await readFile(path.join(cliOutput, 'commented.json'), 'utf8'),
-      '{// line comment\n"name":/* block comment */"sample","values":[1,2]}',
-    )
-
-    const jsonOnlyOutput = path.join(temporaryRoot, 'cli-json-only')
-    const jsonOnlyRun = spawnSync(
-      process.execPath,
-      [cliPath, archivePath, '--output', jsonOnlyOutput, '--json-only', '--no-verbose'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(jsonOnlyRun.status, 0, jsonOnlyRun.stderr)
-    assert.equal(await readFile(path.join(jsonOnlyOutput, 'data.json'), 'utf8'), originalJson)
-    assert.equal(await readFile(path.join(jsonOnlyOutput, 'commented.json'), 'utf8'), commentedJson)
-    await assert.rejects(access(path.join(jsonOnlyOutput, 'data.txt')))
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('json-only filters archive entries and ordinary directory source files', async () => {
-  const temporaryRoot = await mkdtemp(path.join(process.cwd(), '.test-json-only-'))
-  try {
-    const inputRoot = path.join(temporaryRoot, 'input')
-    await mkdir(inputRoot, { recursive: true })
-    await writeFile(path.join(inputRoot, 'source.JSON'), '{"source":true}\n')
-    await writeFile(path.join(inputRoot, 'source.txt'), 'ignored source')
-    const rawMcb = Buffer.from([0x7f, 0x4d, 0x43, 0x42, 0x01])
-    await writeFile(
-      path.join(inputRoot, 'content.brarchive'),
-      makeArchive([
-        { name: 'archive.json', payload: Buffer.from('{"archive":true}\n') },
-        { name: 'compiled.bin', payload: rawMcb },
-        { name: 'archive.txt', payload: Buffer.from('ignored entry') },
-      ]),
-    )
-
-    const outputRoot = path.join(temporaryRoot, 'output')
-    const summary = await run({ inputPath: inputRoot, outputPath: outputRoot, jsonOnly: true })
-
-    assert.equal(await readFile(path.join(outputRoot, 'source.JSON'), 'utf8'), '{"source":true}\n')
-    await assert.rejects(access(path.join(outputRoot, 'source.txt')))
-    assert.equal(await readFile(path.join(outputRoot, 'content', 'archive.json'), 'utf8'), '{"archive":true}\n')
-    assert.deepEqual(await readFile(path.join(outputRoot, 'content', 'compiled.bin')), rawMcb)
-    await assert.rejects(access(path.join(outputRoot, 'content', 'archive.txt')))
-    assert.equal(summary.sourceFiles.selectedFiles, 1)
-    assert.equal(summary.sourceFiles.skippedFiles, 1)
-    assert.equal(summary.archives[0]!.selectedEntries, 2)
-    assert.equal(summary.archives[0]!.skippedEntries, 1)
-    assert.equal(summary.archives[0]!.mcbEntries, 1)
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true })
   }
@@ -451,45 +292,6 @@ test('run can omit empty archive and source directories without retaining report
   }
 })
 
-test('directory CLI distinguishes incomplete and completely failed archive extraction', async () => {
-  const temporaryRoot = await mkdtemp(path.join(process.cwd(), '.test-archive-status-'))
-  try {
-    const cliPath = path.join(process.cwd(), 'dist', 'src', 'cli.js')
-    const partialInput = path.join(temporaryRoot, 'partial')
-    await mkdir(partialInput, { recursive: true })
-    await writeFile(
-      path.join(partialInput, 'good.brarchive'),
-      makeArchive([{ name: 'value.txt', payload: Buffer.from('value') }]),
-    )
-    await writeFile(path.join(partialInput, 'bad.brarchive'), Buffer.from('not an archive'))
-
-    const partialRun = spawnSync(
-      process.execPath,
-      [cliPath, partialInput, '--output', path.join(temporaryRoot, 'partial-output'), '--list', '--no-verbose'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(partialRun.status, 2, partialRun.stderr)
-    assert.match(partialRun.stdout, /^\[INCOMPLETE\]/)
-    assert.match(partialRun.stdout, /Archive failures:/)
-    assert.doesNotMatch(partialRun.stdout, /Archive results:/)
-    assert.doesNotMatch(partialRun.stdout, /good\.brarchive/)
-
-    const failedInput = path.join(temporaryRoot, 'failed')
-    await mkdir(failedInput, { recursive: true })
-    await writeFile(path.join(failedInput, 'first.brarchive'), Buffer.from('bad one'))
-    await writeFile(path.join(failedInput, 'second.brarchive'), Buffer.from('bad two'))
-    const failedRun = spawnSync(
-      process.execPath,
-      [cliPath, failedInput, '--output', path.join(temporaryRoot, 'failed-output'), '--no-verbose'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(failedRun.status, 1, failedRun.stderr)
-    assert.match(failedRun.stdout, /^\[FAILED\]/)
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
 test('directory mode writes a mirrored tree under one sibling output root', async () => {
   const temporaryRoot = await mkdtemp(path.join(process.cwd(), '.test-output-tree-'))
   try {
@@ -508,7 +310,7 @@ test('directory mode writes a mirrored tree under one sibling output root', asyn
 
     const overallProgress: ProgressInfo[] = []
     const summary = await run({ inputPath: inputRoot, onProgress: event => overallProgress.push(event) })
-    const expectedRoot = path.join(temporaryRoot, 'input_unpacked')
+    const expectedRoot = path.join(temporaryRoot, 'input.unpacked')
     assert.equal(summary.outputRoot, expectedRoot)
     assert.equal(summary.totalArchives, 2)
     assert.deepEqual(await readFile(path.join(expectedRoot, 'pack', 'binary.dat')), Buffer.from([0, 1, 2, 255]))
@@ -523,7 +325,7 @@ test('directory mode writes a mirrored tree under one sibling output root', asyn
       await readFile(path.join(expectedRoot, 'pack', '__brarchive', 'recipes', 'boat.json'), 'utf8'),
       '{"recipe":true}',
     )
-    await assert.rejects(access(path.join(archiveDirectory, 'entities_unpacked')))
+    await assert.rejects(access(path.join(archiveDirectory, 'entities.unpacked')))
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true })
   }
@@ -599,124 +401,6 @@ test('run supports in-place directory and single-archive extraction', async () =
     await assert.rejects(
       run({ inputPath: inputRoot, inPlace: true, force: true }),
       /--in-place cannot be combined with --force/,
-    )
-  } finally {
-    await rm(temporaryRoot, { recursive: true, force: true })
-  }
-})
-
-test('run detects merged conflicts, applies decisions, and supports split archives', async () => {
-  const temporaryRoot = await mkdtemp(path.join(process.cwd(), '.test-conflicts-'))
-  try {
-    const inputRoot = path.join(temporaryRoot, 'input')
-    const nestedDirectory = path.join(inputRoot, 'foo')
-    await mkdir(nestedDirectory, { recursive: true })
-    await writeFile(
-      path.join(inputRoot, 'foo.brarchive'),
-      makeArchive([
-        { name: 'nested/same.txt', payload: Buffer.from('parent-one') },
-        { name: 'nested/second.txt', payload: Buffer.from('parent-two') },
-      ]),
-    )
-    await writeFile(
-      path.join(nestedDirectory, 'nested.brarchive'),
-      makeArchive([
-        { name: 'same.txt', payload: Buffer.from('child-one') },
-        { name: 'second.txt', payload: Buffer.from('child-two') },
-      ]),
-    )
-
-    let coexistPrompts = 0
-    const coexistOutput = path.join(temporaryRoot, 'coexist')
-    const coexist = await run({
-      inputPath: inputRoot,
-      outputPath: coexistOutput,
-      resolveConflict: async () => {
-        coexistPrompts += 1
-        return { action: 'coexist', applyToAll: true }
-      },
-    })
-    assert.equal(coexist.conflictsDetected, 2)
-    assert.equal(coexist.conflictsResolved.length, 2)
-    assert.equal(coexistPrompts, 1)
-    assert.ok(coexist.conflictsResolved.every(conflict => conflict.action === 'coexist'))
-    const sameContents = [
-      await readFile(path.join(coexistOutput, 'foo', 'nested', 'same.txt'), 'utf8'),
-      await readFile(path.join(coexistOutput, 'foo', 'nested', 'same (1).txt'), 'utf8'),
-    ].sort()
-    assert.deepEqual(sameContents, ['child-one', 'parent-one'])
-
-    const forcedOutput = path.join(temporaryRoot, 'forced-existing')
-    await mkdir(path.join(forcedOutput, 'foo', 'nested'), { recursive: true })
-    await writeFile(path.join(forcedOutput, 'foo', 'nested', 'same.txt'), 'old output one')
-    await writeFile(path.join(forcedOutput, 'foo', 'nested', 'second.txt'), 'old output two')
-    let forcedConflictPrompts = 0
-    const forced = await run({
-      inputPath: inputRoot,
-      outputPath: forcedOutput,
-      force: true,
-      resolveConflict: async () => {
-        forcedConflictPrompts += 1
-        return { action: 'keep', applyToAll: true }
-      },
-    })
-    assert.equal(forced.conflictsDetected, 2)
-    assert.equal(forced.conflictsResolved.length, 2)
-    assert.equal(forcedConflictPrompts, 1)
-    assert.ok(forced.conflictsResolved.every(conflict => !conflict.existingSource.startsWith('Existing output file:')))
-    assert.notEqual(await readFile(path.join(forcedOutput, 'foo', 'nested', 'same.txt'), 'utf8'), 'old output one')
-    assert.notEqual(await readFile(path.join(forcedOutput, 'foo', 'nested', 'second.txt'), 'utf8'), 'old output two')
-
-    const keepOutput = path.join(temporaryRoot, 'keep')
-    await run({
-      inputPath: inputRoot,
-      outputPath: keepOutput,
-      resolveConflict: async () => ({ action: 'keep', applyToAll: true }),
-    })
-    const kept = await readFile(path.join(keepOutput, 'foo', 'nested', 'same.txt'), 'utf8')
-    await assert.rejects(access(path.join(keepOutput, 'foo', 'nested', 'same (1).txt')))
-
-    const overwriteOutput = path.join(temporaryRoot, 'overwrite')
-    await run({
-      inputPath: inputRoot,
-      outputPath: overwriteOutput,
-      resolveConflict: async () => ({ action: 'overwrite', applyToAll: true }),
-    })
-    const overwritten = await readFile(path.join(overwriteOutput, 'foo', 'nested', 'same.txt'), 'utf8')
-    assert.notEqual(overwritten, kept)
-
-    const splitOutput = path.join(temporaryRoot, 'split')
-    const split = await run({ inputPath: inputRoot, outputPath: splitOutput, splitArchives: true })
-    assert.equal(split.conflictsDetected, 0)
-    assert.equal(
-      await readFile(path.join(splitOutput, 'foo.brarchive', 'nested', 'same.txt'), 'utf8'),
-      'parent-one',
-    )
-    assert.equal(
-      await readFile(path.join(splitOutput, 'foo', 'nested.brarchive', 'same.txt'), 'utf8'),
-      'child-one',
-    )
-
-    await assert.rejects(
-      run({ inputPath: inputRoot, outputPath: path.join(temporaryRoot, 'no-decision') }),
-      /2 conflicts detected/,
-    )
-    const cliPath = path.join(process.cwd(), 'dist', 'src', 'cli.js')
-    const nonInteractive = spawnSync(
-      process.execPath,
-      [cliPath, inputRoot, '--output', path.join(temporaryRoot, 'non-interactive'), '--no-verbose'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(nonInteractive.status, 1)
-    assert.match(nonInteractive.stderr, /interactive terminal/)
-    assert.match(nonInteractive.stderr, /2 conflicts detected/)
-
-    const blockedOutput = path.join(temporaryRoot, 'blocked-parent')
-    await mkdir(blockedOutput, { recursive: true })
-    await writeFile(path.join(blockedOutput, 'foo'), 'existing file')
-    await assert.rejects(
-      run({ inputPath: inputRoot, outputPath: blockedOutput, splitArchives: true, overwrite: true }),
-      /Output directory path conflicts with an existing file/,
     )
   } finally {
     await rm(temporaryRoot, { recursive: true, force: true })

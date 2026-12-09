@@ -8,7 +8,16 @@ The project and npm package are named `brarchive-extractor`; the installed comma
 
 ## Installation
 
-Node.js 20 or newer is required:
+Node.js 20 or newer is required.
+
+```powershell
+npm install -g brarchive-extractor
+brax --help
+```
+
+### Building from source
+
+For development, run these commands from the repository root.
 
 ```powershell
 npm install
@@ -16,7 +25,7 @@ npm run build
 npm link
 ```
 
-Without `npm link`, run the built entry point directly:
+The built entry point can also be run directly.
 
 ```powershell
 node .\dist\src\cli.js --help
@@ -46,18 +55,18 @@ A directory input is detected automatically, so `--directory` is normally unnece
 
 ## Output Mapping
 
-A single archive normally writes to `<archive-name>_unpacked` beside the archive:
+A single archive normally writes to `<archive-name>.unpacked` beside the archive:
 
 ```text
 C:/packs/entities.brarchive
-  -> C:/packs/entities_unpacked/zombie.json
+  -> C:/packs/entities.unpacked/zombie.json
 ```
 
-A directory input normally writes to one sibling `<directory-name>_unpacked` root and never writes generated files into the input tree:
+A directory input normally writes to one sibling `<directory-name>.unpacked` root and never writes generated files into the input tree:
 
 ```text
 tests/input/vanilla/__brarchive/entities.brarchive
-  -> tests/input_unpacked/vanilla/__brarchive/entities/agent.json
+  -> tests/input.unpacked/vanilla/__brarchive/entities/agent.json
 ```
 
 Archive entry paths and names remain unchanged. Ordinary files in a directory input, including JSON, NBT, images, and other binary files, are copied using the same relative paths. `--mcb-only` keeps only archive entries and ordinary source files whose magic identifies them as MCB. `--json-only` keeps the same MCB content plus files whose names end in `.json` (case-insensitive); all other content is ignored. The two filtering options cannot be combined.
@@ -76,7 +85,7 @@ A non-empty output root is rejected by default. `--overwrite` permits using it, 
 
 ## In-Place Output
 
-`--in-place` writes directly into the source layout instead of creating an `_unpacked` root:
+`--in-place` writes directly into the source layout instead of creating an `.unpacked` root:
 
 ```powershell
 brax .\input --in-place --schema .\bds-schema
