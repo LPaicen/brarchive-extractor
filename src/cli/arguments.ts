@@ -3,7 +3,7 @@ import path from 'node:path'
 import type { IndentCharacter, JsonFormat, RunOptions } from '../runner.js'
 import { paint, stdoutColor } from './colors.js'
 
-const VERSION = '0.2.1'
+const VERSION = '0.2.4'
 
 interface CliOptions extends RunOptions {
   verbose: boolean

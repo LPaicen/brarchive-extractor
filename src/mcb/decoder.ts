@@ -77,6 +77,7 @@ function mergeReference(target: JsonSchema, source: JsonSchema): JsonSchema {
 export class McbDecoder {
   readonly registry: SchemaRegistry
   #reader!: BinaryReader
+  #schemaAncestry: JsonSchema[] = []
 
   constructor(registry: SchemaRegistry) {
     this.registry = registry
@@ -98,6 +99,7 @@ export class McbDecoder {
     const formatVersion = formatBinaryHeaderVersion(major, minor, patch, preRelease, buildMeta)
     const payloadKey = this.#reader.readString('MCB payload key')
     const root = this.registry.selectRoot(payloadKey, formatVersion)
+    this.#schemaAncestry = [...this.registry.schemaAncestry(root)]
 
     const decoded = this.#decodeNode(root.schema, root, `$.${payloadKey}`)
     if (this.#reader.remaining !== 0) {
@@ -135,45 +137,51 @@ export class McbDecoder {
     }
   }
 
-  #decodeNode(schema: JsonSchema, document: SchemaDocument, schemaPath: string): unknown {
-    return this.#withContext(schemaPath, () => {
-      if (typeof schema.$ref === 'string') {
-        const resolved = this.registry.resolve(schema.$ref, document)
-        return this.#decodeNode(mergeReference(resolved.schema, schema), resolved.document, schemaPath)
-      }
+  #decodeNode(schema: JsonSchema, document: SchemaDocument, schemaPath: string, reference?: JsonSchema): unknown {
+    this.#schemaAncestry.push(schema)
+    try {
+      return this.#withContext(schemaPath, () => {
+        if (reference !== undefined) schema = mergeReference(schema, reference)
+        if (typeof schema.$ref === 'string') {
+          const resolved = this.registry.resolve(schema.$ref, document)
+          return this.#decodeNode(resolved.schema, resolved.document, schemaPath, schema)
+        }
 
-      if (Array.isArray(schema.oneOf)) {
-        return this.#decodeOneOf(schema, document, schemaPath)
-      }
+        if (Array.isArray(schema.oneOf)) {
+          return this.#decodeOneOf(schema, document, schemaPath)
+        }
 
-      const type = schemaType(schema)
-      switch (type) {
-        case 'object':
-          return this.#decodeObject(schema, document, schemaPath)
-        case 'array':
-          return this.#decodeArray(schema, document, schemaPath)
-        case 'string':
-          return this.#decodeString(schema, schemaPath)
-        case 'boolean':
-          return this.#reader.readBool(schemaPath)
-        case 'number':
-        case 'integer':
-          return this.#decodeNumber(schema, schemaPath)
-        case undefined:
-          if (schema.properties !== undefined || schema.additionalProperties !== undefined) {
+        const type = schemaType(schema)
+        switch (type) {
+          case 'object':
             return this.#decodeObject(schema, document, schemaPath)
-          }
-          throw createToolError('unsupported-schema', `Schema does not have a decodable type: ${document.displayPath}`, {
-            offset: this.#reader.offset,
-            schemaPath,
-          })
-        default:
-          throw createToolError('unsupported-schema', `Unsupported schema type ${JSON.stringify(type)}`, {
-            offset: this.#reader.offset,
-            schemaPath,
-          })
-      }
-    })
+          case 'array':
+            return this.#decodeArray(schema, document, schemaPath)
+          case 'string':
+            return this.#decodeString(schema, schemaPath)
+          case 'boolean':
+            return this.#reader.readBool(schemaPath)
+          case 'number':
+          case 'integer':
+            return this.#decodeNumber(schema, schemaPath)
+          case undefined:
+            if (schema.properties !== undefined || schema.additionalProperties !== undefined) {
+              return this.#decodeObject(schema, document, schemaPath)
+            }
+            throw createToolError('unsupported-schema', `Schema does not have a decodable type: ${document.displayPath}`, {
+              offset: this.#reader.offset,
+              schemaPath,
+            })
+          default:
+            throw createToolError('unsupported-schema', `Unsupported schema type ${JSON.stringify(type)}`, {
+              offset: this.#reader.offset,
+              schemaPath,
+            })
+        }
+      })
+    } finally {
+      this.#schemaAncestry.pop()
+    }
   }
 
   #decodeOneOf(schema: JsonSchema, document: SchemaDocument, schemaPath: string): unknown {
@@ -319,13 +327,21 @@ export class McbDecoder {
       })
     }
 
+    const forcedLength = this.registry.arrayReadsLength(this.#schemaAncestry)
     if (Array.isArray(schema.items)) {
-      return schema.items.map((item, index) => this.#decodeNode(item, document, `${schemaPath}[${index}]`))
+      const count = forcedLength ? this.#readContainerCount(schemaPath) : schema.items.length
+      if (count > schema.items.length) {
+        throw createToolError('decode-error', `Tuple length ${count} at ${schemaPath} exceeds its ${schema.items.length} item schemas`, {
+          offset: this.#reader.offset,
+          schemaPath,
+        })
+      }
+      return schema.items.slice(0, count).map((item, index) => this.#decodeNode(item, document, `${schemaPath}[${index}]`))
     }
 
     const fixedLength =
       typeof schema.minItems === 'number' && schema.minItems === schema.maxItems ? schema.minItems : undefined
-    const count = fixedLength ?? this.#readContainerCount(schemaPath)
+    const count = forcedLength ? this.#readContainerCount(schemaPath) : fixedLength ?? this.#readContainerCount(schemaPath)
     if (count > MAX_CONTAINER_ITEMS) {
       throw createToolError('decode-error', `Array length ${count} at ${schemaPath} exceeds the limit`, {
         offset: this.#reader.offset,

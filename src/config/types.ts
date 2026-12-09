@@ -8,6 +8,18 @@ export interface ParsingStrategy {
   documentTypes: readonly MinecraftDocumentType[]
   taggedVariantTitlesWithoutOrdinals: ReadonlySet<string>
   preferredOneOfTypes: ReadonlyMap<string, string>
+  arraysWithLength: readonly ArrayLengthRule[]
+}
+
+export interface ArrayLengthPath {
+  path: string
+  // Validate against the selected schema so non-oneOf locations can ignore this field.
+  index?: unknown
+}
+
+export interface ArrayLengthRule {
+  schemaId: string
+  arrays: readonly ArrayLengthPath[]
 }
 
 export interface SchemaConfig {

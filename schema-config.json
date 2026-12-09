@@ -1,5 +1,5 @@
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "schemaDomains": {
     "minecraft": ["client", "client_server", "server"],
     "protocol": ["protocol"],
@@ -59,6 +59,21 @@
         { "schemaTitle": "trade quantity", "preferredType": "object" },
         { "schemaTitle": "minecraft:hand_equipped", "preferredType": "boolean" },
         { "schemaTitle": "minecraft:max_stack_size", "preferredType": "integer" }
+      ],
+      "arraysWithLength": [
+        { "schemaId": "/server/biome/1.26.30/NoiseDescriptor.json", "arrays": [{ "path": "$.amplitudes" }] },
+        { "schemaId": "/server/entity/1.26.20/minecraft_behavior.jump_around_target.json", "arrays": [{ "path": "$.jump_angles" }] },
+        { "schemaId": "/client/particles/1.27.0/particle_curve_bezier.json", "arrays": [{ "path": "$.nodes", "index": 0 }] }
+      ]
+    },
+    "protocol": {
+      "arraysWithLength": [
+        { "schemaId": "/NoiseDescriptor.json", "arrays": [{ "path": "$.amplitudes" }] },
+        { "schemaId": "/VoxelShapes__SerializableVoxelShape.json", "arrays": [{ "path": "$['X Coordinates']" }, { "path": "$['Y Coordinates']" }, { "path": "$['Z Coordinates']" }] },
+        { "schemaId": "/VoxelShapes__SerializableCells.json", "arrays": [{ "path": "$.Storage" }] },
+        { "schemaId": "/SkinImage.json", "arrays": [{ "path": "$.ImageBytes" }] },
+        { "schemaId": "/AvailableCommandsPacketConstrainedValueData.json", "arrays": [{ "path": "$['Constraint Indices']" }] },
+        { "schemaId": "/LegacySetSlot.json", "arrays": [{ "path": "$.Slots" }] }
       ]
     }
   }

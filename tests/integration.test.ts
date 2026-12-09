@@ -50,3 +50,17 @@ test('local fixtures parse every archive and process every MCB entry', { skip: !
   assert.ok(mcbEntryCount > 0, `No MCB entries found under ${fixtureInput}`)
   assert.equal(decodedEntryCount + restorationFailureCount, mcbEntryCount)
 })
+
+const bezierArchive = path.join(fixtureInput, 'resource_packs', 'vanilla_1.21.0', '__brarchive', 'particles.brarchive')
+
+test('local bezier particle fixture reads the count before four fixed nodes', {
+  skip: !hasLocalFixtures || !existsSync(bezierArchive),
+}, async () => {
+  const archive = parseBrarchive(await readFile(bezierArchive))
+  const entry = archive.entries.find(candidate => candidate.name === 'ominous_spawning_particle.json')
+  assert.ok(entry)
+  const decoded = new McbDecoder(await SchemaRegistry.load(fixtureSchemas)).decode(entry.payload)
+  const effect = decoded.value.particle_effect as { curves: Record<string, { type: string; nodes: unknown[] }> }
+  assert.equal(effect.curves['variable.speed']?.type, 'bezier')
+  assert.equal(effect.curves['variable.speed']?.nodes.length, 4)
+})

@@ -1,5 +1,40 @@
 # Changelog
 
+## [0.2.4](https://github.com/LPaicen/brarchive-extractor/compare/v0.2.2...v0.2.4) (2026-12-10)
+
+### Schema Domains and Configuration
+
+- Isolate schema IDs and references by configurable domains to support duplicate IDs across independent schema sets.
+- Group `client`, `client_server`, and `server` in the Minecraft domain, with separate `protocol` and
+`editor_studio_bridge` domains in the default configuration.
+- Support the built-in `*` domain for unassigned directories and explicit directory selection.
+- Add configuration formats `1.0.0` and `1.0.1`, legacy compatibility, and a registered version migration chain.
+- Apply document bindings and decoding strategies within their configured domains.
+- Store user configuration in `~/.brax/schema-config.json`, with a `BRAX_HOME` directory override and atomic
+initialization from the bundled template.
+- Preserve user configuration across npm updates and upgrade supported older formats in memory.
+
+### MCB Restoration
+
+- Add the `arraysWithLength` strategy to read count prefixes for configured arrays, including fixed-length arrays.
+- Resolve array fields using RFC 9535 JSONPath syntax and domain-local schema references.
+- Validate zero-based `oneOf` branch selections, including multiple indices and the `"*"` selector.
+- Restore Bezier particle curves whose four-node arrays include a binary count prefix.
+- Include confirmed array count overrides for particle, biome, entity, and protocol schemas in the template.
+
+### Maintenance and Documentation
+
+- Organize configuration strategy parsers and version readers into dedicated modules.
+- Add English and Chinese configuration guides covering domains, migration, array overrides, and persistent storage.
+- Synchronize the CLI version with the package release version.
+
+### Upgrade Notes
+
+- Copy any customized package-local `dist/schema-config.json` to `~/.brax/schema-config.json` before updating to
+this release, or place it in the directory selected by `BRAX_HOME`.
+- New template entries are available in the distributed `dist/schema-config.json` for incorporation into a
+customized user configuration.
+
 ## [0.2.2](https://github.com/LPaicen/brarchive-extractor/compare/v0.2.1...v0.2.2) (2026-08-26)
 
 ### Schema Configuration

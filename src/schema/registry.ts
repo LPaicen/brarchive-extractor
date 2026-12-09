@@ -13,6 +13,7 @@ import {
 import { loadSchemaConfig, strategyForDomain } from '../config/schema-config.js'
 import type { SchemaConfig, SchemaConfigOptions } from '../config/types.js'
 import type { JsonSchema, ResolvedSchema, SchemaDocument } from './types.js'
+import { ArrayLengthStrategies } from './array-length.js'
 import {
   normalizeId,
   displayPath,
@@ -46,6 +47,8 @@ export class SchemaRegistry {
   readonly documentTypes: readonly MinecraftDocumentType[]
   readonly schemaConfig: SchemaConfig
   readonly #domains: Map<string, SchemaDomainIndex>
+  readonly #arrayLengths: ArrayLengthStrategies
+  readonly #entryAncestry = new WeakMap<SchemaDocument, readonly JsonSchema[]>()
 
   private constructor(
     rootPath: string,
@@ -92,10 +95,12 @@ export class SchemaRegistry {
 
     }
 
+    this.#arrayLengths = new ArrayLengthStrategies(documents, schemaConfig, (ref, document) => this.resolve(ref, document))
     this.#indexEnvelopePayloadSchemas()
   }
 
-  #addPayloadSchema(payloadKey: string, document: SchemaDocument): void {
+  #addPayloadSchema(payloadKey: string, document: SchemaDocument, ancestry: readonly JsonSchema[] = []): void {
+    this.#entryAncestry.set(document, ancestry)
     const domain = this.#domains.get(document.domain)!
     const key = normalizeTitle(payloadKey)
     const values = domain.byPayloadKey.get(key) ?? []
@@ -123,13 +128,13 @@ export class SchemaRegistry {
             ...resolved.document,
             version: document.version ?? resolved.document.version,
             schema: resolved.schema,
-          })
+          }, [document.schema, payloadSchema])
         } else {
           this.#addPayloadSchema(payloadKey, {
             ...document,
             title: payloadSchema.title ?? document.title,
             schema: payloadSchema,
-          })
+          }, [document.schema])
         }
       }
     }
@@ -200,6 +205,14 @@ export class SchemaRegistry {
 
   parsingStrategy(domain: string): ParsingStrategy {
     return strategyForDomain(this.schemaConfig, domain)
+  }
+
+  schemaAncestry(document: SchemaDocument): readonly JsonSchema[] {
+    return this.#entryAncestry.get(document) ?? []
+  }
+
+  arrayReadsLength(ancestry: readonly JsonSchema[]): boolean {
+    return this.#arrayLengths.readsLength(ancestry)
   }
 
   minecraftDocumentType(payloadKey: string, domain = '*'): MinecraftDocumentType | undefined {

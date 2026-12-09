@@ -2,19 +2,25 @@
 
 ## Distribution and loading
 
-The runtime file is `dist/schema-config.json`. `npm run build` copies the repository-root template to this location after TypeScript compilation. Each build refreshes the distributed copy. The npm package includes this file.
+The user configuration is stored at `~/.brax/schema-config.json` on all supported operating systems. On Windows this normally expands to `%USERPROFILE%\.brax\schema-config.json`. Set the `BRAX_HOME` environment variable to select a different directory. The configuration file inside that directory is named `schema-config.json`.
 
-Edit the distributed file to customize an installed build. Each schema registry load reads it again. The default location is relative to the compiled configuration module, so the working directory can be chosen freely. Library callers can supply `configPath` to `SchemaRegistry.load()` or `loadSchemaConfig()`.
+`npm run build` copies the repository-root template to `dist/schema-config.json`, which is included in the npm package. The first configuration load initializes the user file from this distributed template. Initialization publishes a complete file atomically and preserves a file created by another process. Subsequent loads read the user file, including after npm updates or reinstalls. Edit the user file to customize the tool. All installations using the same configuration directory share it.
 
-When the file is absent or ignored, the registry uses empty configuration. Every schema belongs to the built-in `*` domain, root selection uses schema envelopes and inferred titles, and restored documents include `format_version` by default.
+Supported older user files are upgraded in memory through the version migration chain. Existing file contents and formatting are preserved on disk. New template entries become available in the distributed `dist/schema-config.json` and can be incorporated into a customized user file.
 
-## Version 1.0.0
+Library callers can supply `configPath` to `SchemaRegistry.load()` or `loadSchemaConfig()` to select a specific file. This takes precedence over `BRAX_HOME` and the home-directory default. An explicitly selected file is read as supplied. If the user directory cannot be initialized, the distributed template is used for that run. When both the default user file and distributed template are absent, or the selected configuration is ignored, the registry uses empty configuration. Every schema then belongs to the built-in `*` domain, root selection uses schema envelopes and inferred titles, and restored documents include `format_version` by default.
+
+### Moving an existing package-local configuration
+
+For installations that customized `dist/schema-config.json` inside the package, copy that file to `~/.brax/schema-config.json` before updating to this release. When using `BRAX_HOME`, copy it into that directory instead. Create the destination directory first. This one-time migration places the existing customization in the persistent user location for future npm updates.
+
+## Configuration structure
 
 The top-level object requires string `version`, object `schemaDomains`, and object `parsingStrategies`. Missing fields or incorrect top-level types produce a warning and cause the complete file to be ignored.
 
 ```json
 {
-  "version": "1.0.0",
+  "version": "1.0.1",
   "schemaDomains": {
     "minecraft": ["client", "client_server", "server"],
     "protocol": ["protocol"],
@@ -29,6 +35,9 @@ The top-level object requires string `version`, object `schemaDomains`, and obje
       "taggedVariantTitlesWithoutOrdinals": ["particle_curve"],
       "preferredOneOfTypes": [
         { "schemaTitle": "color_expr", "preferredType": "array" }
+      ],
+      "arraysWithLength": [
+        { "schemaId": "/client/particles/1.27.0/particle_curve_bezier.json", "arrays": [{ "path": "$.nodes", "index": 0 }] }
       ]
     },
     "*": {}
@@ -40,7 +49,7 @@ The top-level object requires string `version`, object `schemaDomains`, and obje
 
 Numeric version strings contain three decimal components separated by dots, such as `1.0.0`. The special version `legacy` sorts below every numeric version, including `0.0.0`. Only registered format versions can be read. Unknown numeric versions and invalid version values produce a warning and cause the file to be ignored.
 
-The reader parses a supported older format and upgrades the resulting configuration to the latest format in memory. The configuration file is preserved on disk. Supported versions currently include `legacy` and `1.0.0`.
+The reader parses a supported older format and upgrades the resulting configuration to the latest format in memory. The configuration file is preserved on disk. Supported versions are `legacy`, `1.0.0`, and `1.0.1`. Version `1.0.0` introduced the required top-level structure and domain-specific strategies. Version `1.0.1` adds `arraysWithLength`. Upgrading `1.0.0` supplies an empty array-length strategy. Fields are interpreted according to the declared source version.
 
 A file without `version` is read as legacy when all its top-level fields belong to `schemaDomains`, `documentTypes`, `taggedVariantTitlesWithoutOrdinals`, and `preferredOneOfTypes`. All four legacy fields are optional, so `{}` is valid. A file without `version` that contains any other field receives a missing-version warning and is ignored. An explicit `"version": "legacy"` uses the same legacy field set.
 
@@ -75,8 +84,39 @@ An explicit `*` entry selects the listed directories for this domain and limits 
 
 `preferredOneOfTypes` contains objects with non-empty strings `schemaTitle` and `preferredType`. The selected type describes the single binary representation of a normalized `oneOf`, such as `array`, `object`, or `string`. Schema title matching trims whitespace, replaces `%20` with spaces, and ignores case.
 
-## Diagnostics
+### Array length overrides in 1.0.1
 
-Configuration warnings use the shared diagnostic formatter and the `[schema-config]` prefix. Unreadable files, invalid JSON, unsupported versions, and invalid required top-level structure cause the file to be ignored. Malformed strategy fields or entries are warned about and skipped while valid entries continue to apply. Unknown fields are warned about and ignored. Duplicate domain IDs are fatal configuration errors.
+`arraysWithLength` is an optional array of objects. Each object requires a non-empty `schemaId` string and an `arrays` array. The ID resolves within the strategy's domain using the registry's `$id` normalization. Each entry in `arrays` requires a `path` string and can include `index`.
 
-The shared diagnostics module supplies warning output, error creation, and error formatting for the rest of the application. Tool errors retain their error kind, byte offset, schema path, and original cause.
+```json
+[
+  { "schemaId": "/client/particles/1.27.0/particle_curve_bezier.json", "arrays": [{ "path": "$.nodes", "index": 0 }] },
+  { "schemaId": "/VoxelShapes__SerializableVoxelShape.json", "arrays": [{ "path": "$['X Coordinates']" }, { "path": "$['Y Coordinates']" }, { "path": "$['Z Coordinates']" }] }
+]
+```
+
+Paths use RFC 9535 JSONPath syntax and start at the schema's described value. `$.nodes` selects its `nodes` field. `$` selects an array root. Quoted member names support spaces, punctuation, and escapes. Resolution traverses schema properties, array items, `oneOf` branches, and domain-local `$ref` targets. Wildcards, descendant segments, and tuple indices or slices can select multiple fields. Homogeneous array items and dynamic map values share their item/value schema, so selecting that schema marks every occurrence under the selected field. Filter selectors inspect schema-node metadata during schema loading. [RFC 9535](https://www.rfc-editor.org/rfc/rfc9535.html)
+
+At a `oneOf` location, `index` selects zero-based positions in its branch array. `0`, `[0]`, `[0, 1, 2]`, and `[3, 0, 2]` are valid forms when the selected positions exist. Ordering has no effect. The string `"*"` selects all branches. Omitting `index` also selects all branches. An empty index array selects no branches. Negative, fractional, repeated, or out-of-range indices raise `invalid-option`. An index array may contain only non-negative integers, so `["*"]` raises an error. The selector uses the branch's array position. Binary tags continue to use `x-ordinal-index` where present.
+
+At a location without `oneOf`, `index` is ignored. Selected array schemas always consume the existing MCB unsigned variable-length 32-bit count before decoding elements, including arrays whose `minItems` and `maxItems` are equal and tuple arrays. For unconfigured arrays, the existing rules apply. Homogeneous arrays with equal numeric bounds use that fixed length, other homogeneous arrays read their count, and tuples use their listed item schemas. A prefixed tuple count exceeding its available item schemas raises a decoding error.
+
+Malformed entries and invalid JSONPath expressions produce warnings and are skipped. Missing schema IDs, unmatched paths, and selections that resolve to non-array schemas also produce warnings and are skipped. These checks allow the distributed template to work with partial schema exports. Reference resolution stays within the configured domain. A rule targeting a field through a reference is scoped to that field. A rule targeting the referenced schema itself applies wherever that schema is used.
+
+### Confirmed array fields in the template
+
+The template includes the array fields identified during analysis of the symbolized Education `1.26.30.1` binary and mapped to the available exported schemas. The protocol `NoiseDescriptor` uses the same descriptor layout as the server schema.
+
+| Domain | Schema ID | Paths |
+| --- | --- | --- |
+| `minecraft` | `/server/biome/1.26.30/NoiseDescriptor.json` | `$.amplitudes` |
+| `minecraft` | `/server/entity/1.26.20/minecraft_behavior.jump_around_target.json` | `$.jump_angles` |
+| `minecraft` | `/client/particles/1.27.0/particle_curve_bezier.json` | `$.nodes`, index `0` |
+| `protocol` | `/NoiseDescriptor.json` | `$.amplitudes` |
+| `protocol` | `/VoxelShapes__SerializableVoxelShape.json` | `$['X Coordinates']`, `$['Y Coordinates']`, `$['Z Coordinates']` |
+| `protocol` | `/VoxelShapes__SerializableCells.json` | `$.Storage` |
+| `protocol` | `/SkinImage.json` | `$.ImageBytes` |
+| `protocol` | `/AvailableCommandsPacketConstrainedValueData.json` | `$['Constraint Indices']` |
+| `protocol` | `/LegacySetSlot.json` | `$.Slots` |
+
+Other observed `SIZE_MAX` arguments cover strings, object maps, and containers in `shadow_configuration.<platform>.json` or `personaCatalogItemCache.json` whose exported schema IDs were unavailable. The array strategy accepts exported array schemas. The table records the applicable mapped fields.

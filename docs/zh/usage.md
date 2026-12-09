@@ -148,7 +148,7 @@ Output conflict 1/3 (3 conflicts total)
 
 ### Schema 配置
 
-配置文件分发、版本升级、域隔离、解析策略及诊断规则详见配置文档。[Schema 配置](schema-config.md)
+用户配置存储、版本升级、域隔离及解析策略详见配置文档。[Schema 配置](schema-config.md)
 
 只提取和还原 MCB：
 
