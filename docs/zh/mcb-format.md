@@ -78,9 +78,7 @@ metadata/json_schemas/
 
 否则，`brax` 会递归扫描用户指定的根目录，并要求至少找到一个带 `$id` 的有效 JSON Schema。`exist.json`、`contents.json` 和 `export-report.json` 都是可选元数据。有效的 LLClientSchemaExporter 报告通过 `target_minecraft_version` 提供显示版本，否则由 `exist.json` 的 `version` 提供；`contents.json` 不参与解码。版本元数据缺失或无法读取时显示 `unknown version`。
 
-运行时，`brax` 相对于编译后的模块加载 `dist/schema-config.json`。构建流程会将源码仓库根目录中的配置模板复制到此位置。
-
-`schemaDomains` 配置将一级 schema 目录分组为相互隔离的域。每个域拥有独立的 ID、文件、标题和 payload 索引。内置配置将 `client`、`client_server`、`server` 归为同一域，`protocol` 和 `editor_studio_bridge` 分别属于独立域。引用查找及物理文件名回退均在来源域内进行，重复 ID 检查也以域为单位。配置省略 `*` 时，未分配目录和根目录直属文件归入内置 `*` 域。显式声明 `*` 后，只扫描分配给各域的目录。设为 `"*": []` 时，只扫描分配给其他域的目录。根 schema 候选涉及多个域时会报告 `unsupported-schema`。配置方式见[使用指南](usage.md#schema-配置)。
+schema 域分配及解析兼容策略通过带版本控制的运行时配置设置。[Schema 配置](schema-config.md)
 
 `brax` 会递归索引带 `$id` 的 JSON schema，规范化 URI 路径，并解析相对 `$ref` 和 JSON Pointer 片段。解析时优先遵循标准的 `$id` 相对引用规则；对于 LLClientSchemaExporter 中标题式 `$id` 与下划线物理文件名不一致的文档，相对引用还可以回退到源 schema 旁的实际文件。查找根 schema 时，首先从同时包含 `format_version` 和 payload key 属性的导出外层 schema 自动建立 payload 绑定；对于 BDS 标题与 payload key 语义不同的情况，再使用游戏文档目录；最后才为未知的新文档尝试精确标题或机械规范化后的标题。因此，只要新导出的外层文档保留标准属性关系，就不需要再补一条硬编码别名。
 

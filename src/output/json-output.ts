@@ -1,3 +1,4 @@
+import { createToolError } from '../diagnostics/index.js'
 import {
   applyEdits,
   createScanner,
@@ -7,8 +8,7 @@ import {
   SyntaxKind,
   type ParseError,
 } from 'jsonc-parser'
-import { ToolError } from './errors.js'
-import type { JsonFormat, RunOptions } from './runner-types.js'
+import type { JsonFormat, RunOptions } from '../runner/types.js'
 
 export interface JsonOutputSettings {
   format: JsonFormat
@@ -19,17 +19,17 @@ export interface JsonOutputSettings {
 export function jsonOutputSettings(options: RunOptions): JsonOutputSettings {
   const format = options.jsonFormat ?? 'pretty'
   if (format !== 'pretty' && format !== 'compact') {
-    throw new ToolError('invalid-option', `Unsupported JSON format: ${String(format)}`)
+    throw createToolError('invalid-option', `Unsupported JSON format: ${String(format)}`)
   }
 
   const indentSize = options.indentSize ?? 2
   if (!Number.isInteger(indentSize) || indentSize < 0 || indentSize > 10) {
-    throw new ToolError('invalid-option', `JSON indent size must be an integer from 0 to 10: ${String(indentSize)}`)
+    throw createToolError('invalid-option', `JSON indent size must be an integer from 0 to 10: ${String(indentSize)}`)
   }
 
   const indentCharacter = options.indentCharacter ?? 'space'
   if (indentCharacter !== 'space' && indentCharacter !== 'tab') {
-    throw new ToolError('invalid-option', `JSON indent character must be space or tab: ${String(indentCharacter)}`)
+    throw createToolError('invalid-option', `JSON indent character must be space or tab: ${String(indentCharacter)}`)
   }
 
   const unit = indentCharacter === 'tab' ? '\t' : ' '

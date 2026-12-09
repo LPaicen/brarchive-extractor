@@ -62,11 +62,7 @@ brax .\input --in-place --schema .\bds-schema
 
 `--schema` 可以指向标准 [bds-docs](https://github.com/bedrock-apis/bds-docs) 导出根目录、[LL 客户端 schema 导出器](https://github.com/LPaicen/ll-client-schema-exporter) 的导出根目录，也可以指向任意包含 JSON Schema 的目录。存在 `metadata/json_schemas/` 时会优先扫描该目录，否则递归扫描用户指定的目录。schema 的最低要求只是至少存在一个带 `$id` 的有效 JSON 文件。
 
-运行时使用的 `dist/schema-config.json` 用于配置 schema 域、payload key 标题别名、不含格式版本的文档、导出分支缺失 ordinal 的 tagged `oneOf`，以及归一化的 `oneOf` 表示。同一域中的目录共享 schema ID 和引用，每个域拥有独立索引，不同域可以包含相同的 `$id`。内置配置将 `client`、`client_server`、`server` 归入 `minecraft` 域，`protocol` 和 `editor_studio_bridge` 分别属于独立域。每次加载 schema registry 时，`brax` 都会读取该文件，并且它会随 npm 包发布。配置结构和缺失时的回退行为见[使用指南](docs/zh/usage.md#schema-配置)。
-
-`npm run build` 会将源码仓库根目录中的模板 `schema-config.json` 复制到 `dist/schema-config.json`，每次构建都会按模板刷新产物配置。运行时的自定义配置写入随产物分发的这份文件。
-
-内置默认域的 ID 为 `*`。`schemaDomains` 省略 `*` 时，未分配的目录会自动归入该域。显式声明 `*` 后，扫描范围由各域中列出的目录决定。设为 `"*": []` 时，只扫描分配给其他域的目录。
+schema 域、配置版本、解析策略和分发方式详见配置文档。[Schema 配置](docs/zh/schema-config.md)
 
 ## 冲突
 

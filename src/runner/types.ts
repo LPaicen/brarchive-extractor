@@ -1,4 +1,4 @@
-import type { FailureKind } from './errors.js'
+import type { FailureKind } from '../diagnostics/errors.js'
 
 export type JsonFormat = 'pretty' | 'compact'
 export type IndentCharacter = 'space' | 'tab'

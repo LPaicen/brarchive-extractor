@@ -148,64 +148,7 @@ Output conflict 1/3 (3 conflicts total)
 
 ### Schema 配置
 
-运行时配置文件为 `dist/schema-config.json`，用于保存无法仅根据 JSON Schema 可靠推断的 schema 导出兼容规则。`npm run build` 在 TypeScript 编译完成后，将源码仓库根目录中的模板 `schema-config.json` 复制到此位置。每次构建都会用模板覆盖产物配置。npm 包会将这份配置包含在 `dist/` 中。
-
-自定义安装或部署后的配置时，修改对应的 `dist/schema-config.json`。每次加载 schema registry 时都会重新读取此文件，修改会在下一次执行 `brax` 时生效。默认路径相对于编译后的模块解析，因此进程工作目录可以自由选择。
-
-文件结构如下：
-
-```json
-{
-  "schemaDomains": {
-    "minecraft": ["client", "client_server", "server"],
-    "protocol": ["protocol"],
-    "editor_studio_bridge": ["editor_studio_bridge"]
-  },
-  "documentTypes": [
-    {
-      "payloadKey": "minecraft:item",
-      "schemaTitles": ["Item Document", "Item Document (Beta)"]
-    },
-    {
-      "payloadKey": "tiers",
-      "schemaTitles": ["Trade Table"],
-      "includesFormatVersion": false
-    }
-  ],
-  "taggedVariantTitlesWithoutOrdinals": [
-    "particle_curve"
-  ],
-  "preferredOneOfTypes": [
-    { "schemaTitle": "color_expr", "preferredType": "array" },
-    { "schemaTitle": "trade quantity", "preferredType": "object" }
-  ]
-}
-```
-
-`schemaDomains` 将域名映射到一级目录名称数组。目录相对于 `metadata/json_schemas/`，独立 schema 目录则相对于传入的扫描根目录。目录名称匹配不区分大小写，每个目录及其全部子目录归属于同一个域。
-
-每个域拥有独立的 schema ID、物理文件、标题及 payload 索引。同一域下的目录可以相互引用，例如 `../../../client_server/common/legacy/Color255RGB.json`。引用查找和物理文件名回退均限定在来源 schema 所属域内。同一域中规范化后的 `$id` 重复时会报告 `unsupported-schema`，不同域可以使用相同的 `$id`。因此，`protocol/SemVersion.json` 和 `editor_studio_bridge/SemVersion.json` 可以同时声明 `/SemVersion.json`，并在各自域内解析引用。
-
-内置默认域的 ID 为 `*`。`schemaDomains` 省略 `*` 条目时，所有未分配的目录及扫描根目录直属的 schema 文件都归入该域，并允许相互引用。省略 `schemaDomains` 或设为 `{}` 时，全部 schema 都归入 `*`。
-
-显式配置 `*` 后，列出的目录归入该域，扫描范围则由所有已配置域的目录列表共同决定。未分配目录在递归遍历和读取 schema 文件之前就会跳过。设为 `"*": []` 时，只扫描分配给其他域的目录。显式配置 `*` 时，扫描根目录直属的 schema 文件也会跳过。
-
-将 `schemaDomains` 设为以下值时，会只扫描 `protocol` 目录。
-
-```json
-{
-  "*": [],
-  "protocol": ["protocol"]
-}
-```
-
-每个域名是该域的唯一标识符，去除首尾空白后按区分大小写的方式比较。原始 JSON 中出现重复域名时会报告 `invalid-option`，使用等价 Unicode 转义书写的重复名称也会被检测。域名使用非空字符串，目录条目使用单个目录名称。目录被重复分配时同样会报告 `invalid-option`。
-
-根 schema 选择会分别在各域内计算标题别名和 payload envelope 候选。如果同一个 payload 在多个域中匹配到根 schema，会报告 `unsupported-schema` 并列出相关域名。版本选择在匹配到的域内进行。
-
-`documentTypes` 将 MCB payload key 映射到根 schema 标题别名。对于交易表等顶层省略 `format_version` 属性的文档格式，将 `includesFormatVersion` 设置为 `false`。`taggedVariantTitlesWithoutOrdinals` 列出二进制中存在 tag、导出的 `oneOf` 分支缺少 `x-ordinal-index` 元数据的 Cereal tagged variant。`preferredOneOfTypes` 的每个条目将 `schemaTitle` 映射到该归一化 `oneOf` 单一二进制表示所使用的 JSON Schema `preferredType`。标题匹配不区分大小写。
-
-如果 `dist/schema-config.json` 缺失，schema 加载和解码会以四个配置部分均为空、全部 schema 位于内置 `*` 域的方式继续。根 schema 选择依赖 schema envelope 和从 payload key 推导出的通用标题候选，还原文档默认包含 `format_version`，未标注或归一化的 `oneOf` 使用可用的 schema 元数据进行解析。配置格式无效时会报告 schema 加载失败。
+配置文件分发、版本升级、域隔离、解析策略及诊断规则详见配置文档。[Schema 配置](schema-config.md)
 
 只提取和还原 MCB：
 

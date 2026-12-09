@@ -1,4 +1,4 @@
-import { ToolError } from './errors.js'
+import { createToolError } from '../diagnostics/index.js'
 
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
@@ -16,7 +16,7 @@ export class BinaryReader {
 
   ensure(size: number, label: string): void {
     if (!Number.isInteger(size) || size < 0 || this.offset + size > this.buffer.length) {
-      throw new ToolError(
+      throw createToolError(
         'decode-error',
         `Reading ${label} requires ${size} bytes, but only ${this.remaining} bytes remain after offset 0x${this.offset.toString(16)}`,
         { offset: this.offset },
@@ -92,7 +92,7 @@ export class BinaryReader {
     const result = this.buffer.readFloatLE(this.offset)
     this.offset += 4
     if (!Number.isFinite(result)) {
-      throw new ToolError('decode-error', `${label} is not a finite float32 value`, { offset: this.offset - 4 })
+      throw createToolError('decode-error', `${label} is not a finite float32 value`, { offset: this.offset - 4 })
     }
     return Number(result.toPrecision(7))
   }
@@ -102,7 +102,7 @@ export class BinaryReader {
     const result = this.buffer.readDoubleLE(this.offset)
     this.offset += 8
     if (!Number.isFinite(result)) {
-      throw new ToolError('decode-error', `${label} is not a finite float64 value`, { offset: this.offset - 8 })
+      throw createToolError('decode-error', `${label} is not a finite float64 value`, { offset: this.offset - 8 })
     }
     return result
   }
@@ -111,7 +111,7 @@ export class BinaryReader {
     const offset = this.offset
     const value = this.readUint8(label)
     if (value !== 0 && value !== 1) {
-      throw new ToolError('decode-error', `${label} has value ${value} at offset 0x${offset.toString(16)}; expected 0 or 1`, {
+      throw createToolError('decode-error', `${label} has value ${value} at offset 0x${offset.toString(16)}; expected 0 or 1`, {
         offset,
       })
     }
@@ -125,7 +125,7 @@ export class BinaryReader {
     for (let index = 0; index < 5; index += 1) {
       const byte = this.readUint8(label)
       if (index === 4 && (byte & 0xf0) !== 0) {
-        throw new ToolError('decode-error', `${label} overflows uint32 at offset 0x${start.toString(16)}`, { offset: start })
+        throw createToolError('decode-error', `${label} overflows uint32 at offset 0x${start.toString(16)}`, { offset: start })
       }
       result += (byte & 0x7f) * 2 ** (index * 7)
       if ((byte & 0x80) === 0) {
@@ -133,7 +133,7 @@ export class BinaryReader {
       }
     }
 
-    throw new ToolError('decode-error', `${label} exceeds 5 bytes at offset 0x${start.toString(16)}`, { offset: start })
+    throw createToolError('decode-error', `${label} exceeds 5 bytes at offset 0x${start.toString(16)}`, { offset: start })
   }
 
   readString(label = 'string'): string {
@@ -143,7 +143,7 @@ export class BinaryReader {
     try {
       return utf8.decode(bytes)
     } catch (error) {
-      throw new ToolError('decode-error', `${label} is not valid UTF-8 at offset 0x${start.toString(16)}`, {
+      throw createToolError('decode-error', `${label} is not valid UTF-8 at offset 0x${start.toString(16)}`, {
         offset: start,
         cause: error,
       })

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import test from 'node:test'
-import { BRARCHIVE_MAGIC, parseBrarchive } from '../src/brarchive.js'
+import { BRARCHIVE_MAGIC, parseBrarchive } from '../src/archive/brarchive.js'
 import { run, type ProgressInfo } from '../src/runner.js'
 
 function makeArchive(entries: Array<{ name: string; payload: Buffer }>): Buffer {

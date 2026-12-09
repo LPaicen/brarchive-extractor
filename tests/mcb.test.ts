@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { access, copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, copyFile, cp, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { BRARCHIVE_MAGIC } from '../src/brarchive.js'
-import { loadSchemaConfig } from '../src/minecraft-documents.js'
-import { McbDecoder } from '../src/mcb-decoder.js'
+import { BRARCHIVE_MAGIC } from '../src/archive/brarchive.js'
+import { loadSchemaConfig, strategyForDomain } from '../src/config/schema-config.js'
+import { LATEST_SCHEMA_CONFIG_VERSION, compareConfigVersions } from '../src/config/versions.js'
+import { McbDecoder } from '../src/mcb/decoder.js'
 import { run } from '../src/runner.js'
-import { SchemaRegistry } from '../src/schema-registry.js'
+import { SchemaRegistry } from '../src/schema/registry.js'
 
 function mcbString(value: string): Buffer {
   const bytes = Buffer.from(value, 'utf8')
@@ -59,7 +60,8 @@ function makeArchive(entries: Array<{ name: string; payload: Buffer }>): Buffer 
 
 test('Minecraft document catalog covers the symbolized MinecraftDocumentInput payload keys', async () => {
   const config = await loadSchemaConfig()
-  const documentTypes = config.documentTypes
+  const minecraftStrategy = strategyForDomain(config, 'minecraft')
+  const documentTypes = minecraftStrategy.documentTypes
   const payloadKeys = documentTypes.map(document => document.payloadKey)
   assert.equal(new Set(payloadKeys).size, payloadKeys.length)
   for (const expected of [
@@ -72,8 +74,8 @@ test('Minecraft document catalog covers the symbolized MinecraftDocumentInput pa
   ]) {
     assert.ok(payloadKeys.includes(expected), `Missing document payload key ${expected}`)
   }
-  assert.equal(config.taggedVariantTitlesWithoutOrdinals.has('particle_curve'), true)
-  assert.equal(config.preferredOneOfTypes.get('color_expr'), 'array')
+  assert.equal(minecraftStrategy.taggedVariantTitlesWithoutOrdinals.has('particle_curve'), true)
+  assert.equal(minecraftStrategy.preferredOneOfTypes.get('color_expr'), 'array')
   assert.deepEqual(config.schemaDomains.get('minecraft'), ['client', 'client_server', 'server'])
   assert.deepEqual(config.schemaDomains.get('protocol'), ['protocol'])
   assert.deepEqual(config.schemaDomains.get('editor_studio_bridge'), ['editor_studio_bridge'])
@@ -85,17 +87,20 @@ test('Build assets and default configuration loading use the distributed configu
   try {
     const scriptsDirectory = path.join(root, 'dist', 'scripts')
     const sourceDirectory = path.join(root, 'dist', 'src')
+    const configModuleDirectory = path.join(sourceDirectory, 'config')
+    const diagnosticsModuleDirectory = path.join(sourceDirectory, 'diagnostics')
     const templatePath = path.join(root, 'schema-config.json')
     const outputPath = path.join(root, 'dist', 'schema-config.json')
     const scriptPath = path.join(scriptsDirectory, 'copy-build-assets.js')
     const config = {
+      version: '1.0.0',
       schemaDomains: { bundled: ['example'] },
-      documentTypes: [],
-      taggedVariantTitlesWithoutOrdinals: [],
-      preferredOneOfTypes: [],
+      parsingStrategies: { bundled: {} },
     }
     await mkdir(scriptsDirectory, { recursive: true })
     await mkdir(sourceDirectory, { recursive: true })
+    await mkdir(configModuleDirectory, { recursive: true })
+    await mkdir(diagnosticsModuleDirectory, { recursive: true })
     await writeFile(path.join(root, 'package.json'), JSON.stringify({ type: 'module' }))
     await writeFile(templatePath, JSON.stringify(config))
     await writeFile(outputPath, '{stale build output')
@@ -107,12 +112,11 @@ test('Build assets and default configuration loading use the distributed configu
     assert.equal(buildRun.status, 0, buildRun.stderr)
     assert.equal(await readFile(outputPath, 'utf8'), await readFile(templatePath, 'utf8'))
 
-    for (const fileName of ['minecraft-documents.js', 'errors.js']) {
-      await copyFile(path.join(projectRoot, 'dist', 'src', fileName), path.join(sourceDirectory, fileName))
-    }
+    await cp(path.join(projectRoot, 'dist', 'src', 'config'), configModuleDirectory, { recursive: true })
+    await cp(path.join(projectRoot, 'dist', 'src', 'diagnostics'), diagnosticsModuleDirectory, { recursive: true })
     await writeFile(templatePath, '{invalid source template')
     const { loadSchemaConfig: loadDistributedConfig } = await import(
-      pathToFileURL(path.join(sourceDirectory, 'minecraft-documents.js')).href
+      pathToFileURL(path.join(configModuleDirectory, 'schema-config.js')).href
     )
     assert.deepEqual(
       Object.fromEntries((await loadDistributedConfig()).schemaDomains),
@@ -134,41 +138,66 @@ test('Build assets and default configuration loading use the distributed configu
   }
 })
 
-test('Schema configuration validates domain assignments and accepts legacy configurations', async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-domain-config-'))
+test('Schema configuration validates versions, upgrades legacy and isolates domain strategies', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-config-'))
+  const configPath = path.join(root, 'schema-config.json')
+  const warnings: string[] = []
+  const originalWarn = console.warn
+  console.warn = (...values: unknown[]) => warnings.push(values.join(' '))
+  const readConfig = async (value: unknown) => {
+    await writeFile(configPath, JSON.stringify(value))
+    return loadSchemaConfig({ configPath })
+  }
   try {
-    const configPath = path.join(root, 'schema-config.json')
-    const config = JSON.parse(await readFile(path.join(process.cwd(), 'schema-config.json'), 'utf8'))
-    for (const schemaDomains of [
-      null,
-      [],
-      { minecraft: 'client' },
-      { '': ['client'] },
-      { minecraft: [''] },
-      { minecraft: ['client/nested'] },
-      { minecraft: ['client', 'CLIENT'] },
-      { minecraft: ['client'], protocol: ['CLIENT'] },
-    ]) {
-      await writeFile(configPath, JSON.stringify({ ...config, schemaDomains }))
-      await assert.rejects(loadSchemaConfig({ configPath }), /schemaDomains/)
+    assert.ok(compareConfigVersions('legacy', '0.0.0') < 0)
+    assert.ok(compareConfigVersions('1.0.9', '1.0.10') < 0)
+    const base = { version: '1.0.0', schemaDomains: { shared: ['client'] }, parsingStrategies: { shared: {} } }
+    for (const field of ['version', 'schemaDomains', 'parsingStrategies']) {
+      const value: Record<string, unknown> = { ...base }
+      delete value[field]
+      assert.equal((await readConfig(value)).schemaDomains.size, 0)
     }
-
-    delete config.schemaDomains
+    for (const version of ['0.0.0', '1.0.2', '2.0.0', '1.0', 100, null, 'bogus']) {
+      assert.equal((await readConfig({ ...base, version })).schemaDomains.size, 0)
+    }
+    for (const value of [{}, { schemaDomains: {} }, { version: 'legacy' }]) {
+      assert.equal((await readConfig(value)).version, LATEST_SCHEMA_CONFIG_VERSION)
+    }
+    const legacy = {
+      schemaDomains: { shared: ['client'] },
+      documentTypes: [{ payloadKey: 'legacy_document', schemaTitles: ['Legacy Document'] }],
+      taggedVariantTitlesWithoutOrdinals: ['legacy_union'],
+      preferredOneOfTypes: [{ schemaTitle: 'legacy_union', preferredType: 'array' }],
+    }
+    for (const value of [legacy, { ...legacy, version: 'legacy' }]) {
+      const upgraded = await readConfig(value)
+      assert.equal(upgraded.version, LATEST_SCHEMA_CONFIG_VERSION)
+      assert.equal(strategyForDomain(upgraded, 'shared').documentTypes[0]?.payloadKey, 'legacy_document')
+      assert.equal(strategyForDomain(upgraded, '*').documentTypes[0]?.payloadKey, 'legacy_document')
+    }
+    const scoped = await readConfig({ ...base, parsingStrategies: {
+      shared: { documentTypes: [{ payloadKey: 'valid', schemaTitles: [] }, { payloadKey: 1 }], preferredOneOfTypes: false },
+      '*': { taggedVariantTitlesWithoutOrdinals: ['wildcard'] },
+      unknown: { taggedVariantTitlesWithoutOrdinals: ['unknown'] },
+    } })
+    assert.equal(strategyForDomain(scoped, 'shared').documentTypes.length, 1)
+    assert.equal(strategyForDomain(scoped, 'shared').taggedVariantTitlesWithoutOrdinals.size, 0)
+    assert.ok(strategyForDomain(scoped, '*').taggedVariantTitlesWithoutOrdinals.has('wildcard'))
+    assert.equal(scoped.parsingStrategies.has('unknown'), false)
+    assert.equal((await readConfig({ ...legacy, extra: true })).schemaDomains.size, 0)
     for (const properties of [
       '"protocol": ["protocol"], "protocol": ["editor_studio_bridge"]',
       String.raw`"protocol": ["protocol"], "\u0070rotocol": ["editor_studio_bridge"]`,
       '"protocol": ["protocol"], " protocol ": ["editor_studio_bridge"]',
       '"*": [], "*": ["extra"]',
     ]) {
-      await writeFile(configPath, `{"schemaDomains": {${properties}}, ${JSON.stringify(config).slice(1)}`)
-      await assert.rejects(loadSchemaConfig({ configPath }), {
-        kind: 'invalid-option',
-        message: /schemaDomains contains a duplicate domain name: "(?:protocol|\*)"/,
-      })
+      await writeFile(configPath, `{"version":"1.0.0","schemaDomains":{${properties}},"parsingStrategies":{}}`)
+      await assert.rejects(loadSchemaConfig({ configPath }), /duplicate domain name/)
     }
-    await writeFile(configPath, JSON.stringify(config))
-    assert.equal((await loadSchemaConfig({ configPath })).schemaDomains.size, 0)
+    assert.ok(warnings.some(message => message.includes('version')))
+    assert.ok(warnings.some(message => message.includes('unknown schema domain')))
   } finally {
+    console.warn = originalWarn
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -633,11 +662,11 @@ test('Schema diagnostics preserve the physical schema filename casing', async ()
 test('McbDecoder uses ordinal order, defaults and optional presence', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-schema-'))
   try {
-    await mkdir(path.join(root, 'metadata', 'json_schemas', 'test', '1.0.0'), { recursive: true })
+    await mkdir(path.join(root, 'metadata', 'json_schemas', 'client', '1.0.0'), { recursive: true })
     await writeFile(path.join(root, 'exist.json'), '{"version":"test"}')
     await writeFile(path.join(root, 'contents.json'), '[]')
     await writeFile(
-      path.join(root, 'metadata', 'json_schemas', 'test', '1.0.0', 'root.json'),
+      path.join(root, 'metadata', 'json_schemas', 'client', '1.0.0', 'root.json'),
       JSON.stringify({
         title: 'test_document',
         $id: '/test/1.0.0/root.json',
@@ -748,7 +777,7 @@ test('McbDecoder uses ordinal order, defaults and optional presence', async () =
 test('McbDecoder restores beta versions with the matching beta schema', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-beta-schema-'))
   try {
-    const schemaRoot = path.join(root, 'metadata', 'json_schemas', 'test')
+    const schemaRoot = path.join(root, 'metadata', 'json_schemas', 'client')
     await mkdir(path.join(schemaRoot, '1.0.0'), { recursive: true })
     await mkdir(path.join(schemaRoot, 'beta'), { recursive: true })
     await writeFile(path.join(root, 'exist.json'), '{"version":"test"}')
@@ -806,7 +835,7 @@ test('McbDecoder restores beta versions with the matching beta schema', async ()
 test('McbDecoder restores format_version from the MCB header instead of the selected schema', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-header-version-'))
   try {
-    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'test', '1.20.0')
+    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'client', '1.20.0')
     await mkdir(schemaDirectory, { recursive: true })
     await writeFile(
       path.join(schemaDirectory, 'root.json'),
@@ -838,7 +867,7 @@ test('McbDecoder restores format_version from the MCB header instead of the sele
 test('McbDecoder resolves root aliases and supports versionless array roots', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-alias-schema-'))
   try {
-    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'test', '1.26.30')
+    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'client', '1.26.30')
     await mkdir(schemaDirectory, { recursive: true })
     await writeFile(path.join(root, 'exist.json'), '{"version":"test"}')
     await writeFile(path.join(root, 'contents.json'), '[]')
@@ -890,7 +919,7 @@ test('McbDecoder resolves root aliases and supports versionless array roots', as
 test('SchemaRegistry discovers envelope payload schemas and the crafting catalog title', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-document-schema-'))
   try {
-    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'test', '1.26.50')
+    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'client', '1.26.50')
     await mkdir(schemaDirectory, { recursive: true })
     await writeFile(path.join(root, 'exist.json'), '{"version":"test"}')
     await writeFile(path.join(root, 'contents.json'), '[]')
@@ -982,7 +1011,7 @@ test('SchemaRegistry discovers envelope payload schemas and the crafting catalog
 test('McbDecoder handles confirmed normalized oneOf encodings', async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'brarchive-extractor-union-schema-'))
   try {
-    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'test', '1.26.30')
+    const schemaDirectory = path.join(root, 'metadata', 'json_schemas', 'client', '1.26.30')
     await mkdir(schemaDirectory, { recursive: true })
     await writeFile(path.join(root, 'exist.json'), '{"version":"test"}')
     await writeFile(path.join(root, 'contents.json'), '[]')

@@ -1,5 +1,5 @@
+import { createToolError } from '../diagnostics/index.js'
 import path from 'node:path'
-import { ToolError } from './errors.js'
 
 export const BRARCHIVE_MAGIC = Buffer.from([0x7d, 0x27, 0x25, 0xb1, 0xa0, 0x52, 0x70, 0x26])
 const ENTRY_SIZE = 256
@@ -22,7 +22,7 @@ export interface Brarchive {
 }
 
 function fail(message: string): never {
-  throw new ToolError('invalid-archive', message)
+  throw createToolError('invalid-archive', message)
 }
 
 export function isMcb(buffer: Buffer): boolean {
@@ -70,7 +70,7 @@ export function parseBrarchive(buffer: Buffer): Brarchive {
     try {
       decodedName = utf8.decode(buffer.subarray(recordOffset + 1, recordOffset + 1 + nameLength))
     } catch (error) {
-      throw new ToolError('invalid-archive', `Entry ${index} name is not valid UTF-8`, { cause: error })
+      throw createToolError('invalid-archive', `Entry ${index} name is not valid UTF-8`, { cause: error })
     }
     const name = validateEntryPath(decodedName)
     const key = name.toLocaleLowerCase('en-US')

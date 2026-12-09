@@ -1,12 +1,13 @@
+import { createToolError } from '../diagnostics/index.js'
 import { BinaryReader } from './binary-reader.js'
-import { ToolError } from './errors.js'
+import { ToolError } from '../diagnostics/errors.js'
 import {
   BETA_VERSION_COMPONENT,
   MAX_CONTAINER_ITEMS,
   MCB_MAGIC,
-} from './mcb-schema-rules.js'
-import { SchemaRegistry } from './schema-registry.js'
-import type { JsonSchema, SchemaDocument } from './schema-types.js'
+} from './schema-rules.js'
+import { SchemaRegistry } from '../schema/registry.js'
+import type { JsonSchema, SchemaDocument } from '../schema/types.js'
 
 export interface BinaryHeader {
   major: number
@@ -86,7 +87,7 @@ export class McbDecoder {
     const magicOffset = this.#reader.offset
     const magic = this.#reader.readUint32('MCB magic')
     if (magic !== MCB_MAGIC) {
-      throw new ToolError('invalid-mcb', `Invalid MCB magic: ${formatHex32(magic)}`, { offset: magicOffset })
+      throw createToolError('invalid-mcb', `Invalid MCB magic: ${formatHex32(magic)}`, { offset: magicOffset })
     }
 
     const major = this.#reader.readUint16('MCB format version major component')
@@ -100,14 +101,14 @@ export class McbDecoder {
 
     const decoded = this.#decodeNode(root.schema, root, `$.${payloadKey}`)
     if (this.#reader.remaining !== 0) {
-      throw new ToolError(
+      throw createToolError(
         'trailing-data',
         `Root payload left ${this.#reader.remaining} trailing bytes (read 0x${this.#reader.offset.toString(16)} / 0x${buffer.length.toString(16)})`,
         { offset: this.#reader.offset, schemaPath: `$.${payloadKey}` },
       )
     }
 
-    const value: Record<string, unknown> = !this.registry.documentIncludesFormatVersion(payloadKey)
+    const value: Record<string, unknown> = !this.registry.documentIncludesFormatVersion(payloadKey, root.domain)
       ? { [payloadKey]: decoded }
       : { format_version: formatVersion, [payloadKey]: decoded }
     return {
@@ -124,7 +125,7 @@ export class McbDecoder {
       return action()
     } catch (error) {
       if (error instanceof ToolError && error.schemaPath === undefined) {
-        throw new ToolError(error.kind, error.message, {
+        throw createToolError(error.kind, error.message, {
           offset: error.offset ?? start,
           schemaPath,
           cause: error,
@@ -162,12 +163,12 @@ export class McbDecoder {
           if (schema.properties !== undefined || schema.additionalProperties !== undefined) {
             return this.#decodeObject(schema, document, schemaPath)
           }
-          throw new ToolError('unsupported-schema', `Schema does not have a decodable type: ${document.displayPath}`, {
+          throw createToolError('unsupported-schema', `Schema does not have a decodable type: ${document.displayPath}`, {
             offset: this.#reader.offset,
             schemaPath,
           })
         default:
-          throw new ToolError('unsupported-schema', `Unsupported schema type ${JSON.stringify(type)}`, {
+          throw createToolError('unsupported-schema', `Unsupported schema type ${JSON.stringify(type)}`, {
             offset: this.#reader.offset,
             schemaPath,
           })
@@ -182,7 +183,7 @@ export class McbDecoder {
     if (title === 'tradeitemlist') {
       const itemSchema = variants[0]
       if (itemSchema === undefined) {
-        throw new ToolError('unsupported-schema', 'TradeItemList schema has no direct item branch', {
+        throw createToolError('unsupported-schema', 'TradeItemList schema has no direct item branch', {
           offset: this.#reader.offset,
           schemaPath,
         })
@@ -197,14 +198,14 @@ export class McbDecoder {
 
     const usesVariantTag =
       variants.some(variant => typeof variant['x-ordinal-index'] === 'number') ||
-      this.registry.oneOfUsesVariantTag(title)
+      this.registry.oneOfUsesVariantTag(title, document.domain)
 
     if (usesVariantTag) {
       const tagOffset = this.#reader.offset
       const tag = this.#reader.readUint8(`${schemaPath} oneOf tag`)
       const variant = variants.find((candidate, index) => (candidate['x-ordinal-index'] ?? index) === tag)
       if (variant === undefined) {
-        throw new ToolError('decode-error', `${schemaPath} has no branch for oneOf tag ${tag}`, {
+        throw createToolError('decode-error', `${schemaPath} has no branch for oneOf tag ${tag}`, {
           offset: tagOffset,
           schemaPath,
         })
@@ -219,7 +220,7 @@ export class McbDecoder {
       }
     }
 
-    const preferredType = this.registry.preferredOneOfType(title)
+    const preferredType = this.registry.preferredOneOfType(title, document.domain)
     if (preferredType !== undefined) {
       const preferredVariant = variants.find(variant => this.#resolvedSchemaType(variant, document) === preferredType)
       if (preferredVariant !== undefined) {
@@ -231,7 +232,7 @@ export class McbDecoder {
       return this.#decodeNode(variants[0]!, document, schemaPath)
     }
 
-    throw new ToolError(
+    throw createToolError(
       'unsupported-schema',
       `Cannot determine the binary branch of oneOf ${JSON.stringify(schema.title ?? document.displayPath)} without x-ordinal-index`,
       { offset: this.#reader.offset, schemaPath },
@@ -258,7 +259,7 @@ export class McbDecoder {
   #decodeString(schema: JsonSchema, schemaPath: string): string {
     const value = this.#reader.readString(schemaPath)
     if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
-      throw new ToolError('decode-error', `Enum value ${JSON.stringify(value)} at ${schemaPath} is not in the schema`, {
+      throw createToolError('decode-error', `Enum value ${JSON.stringify(value)} at ${schemaPath} is not in the schema`, {
         offset: this.#reader.offset,
         schemaPath,
       })
@@ -290,7 +291,7 @@ export class McbDecoder {
       case 'double':
         return this.#reader.readFloat64(schemaPath)
       default:
-        throw new ToolError(
+        throw createToolError(
           'unsupported-schema',
           `${schemaPath} is numeric, but its schema has no supported x-underlying-type (received ${JSON.stringify(underlying)})`,
           { offset: this.#reader.offset, schemaPath },
@@ -302,7 +303,7 @@ export class McbDecoder {
     const offset = this.#reader.offset
     const count = this.#reader.readVarUint32(`${schemaPath} count`)
     if (count > MAX_CONTAINER_ITEMS) {
-      throw new ToolError('decode-error', `${schemaPath} item count ${count} exceeds the limit ${MAX_CONTAINER_ITEMS}`, {
+      throw createToolError('decode-error', `${schemaPath} item count ${count} exceeds the limit ${MAX_CONTAINER_ITEMS}`, {
         offset,
         schemaPath,
       })
@@ -312,7 +313,7 @@ export class McbDecoder {
 
   #decodeArray(schema: JsonSchema, document: SchemaDocument, schemaPath: string): unknown[] {
     if (schema.items === undefined) {
-      throw new ToolError('unsupported-schema', `Array schema at ${schemaPath} is missing items`, {
+      throw createToolError('unsupported-schema', `Array schema at ${schemaPath} is missing items`, {
         offset: this.#reader.offset,
         schemaPath,
       })
@@ -326,7 +327,7 @@ export class McbDecoder {
       typeof schema.minItems === 'number' && schema.minItems === schema.maxItems ? schema.minItems : undefined
     const count = fixedLength ?? this.#readContainerCount(schemaPath)
     if (count > MAX_CONTAINER_ITEMS) {
-      throw new ToolError('decode-error', `Array length ${count} at ${schemaPath} exceeds the limit`, {
+      throw createToolError('decode-error', `Array length ${count} at ${schemaPath} exceeds the limit`, {
         offset: this.#reader.offset,
         schemaPath,
       })
@@ -354,7 +355,7 @@ export class McbDecoder {
     for (const [name, componentSchema] of Object.entries(properties)) {
       const componentId = fnv1a(name)
       if (byComponentId.has(componentId)) {
-        throw new ToolError('unsupported-schema', `Component ID collision: ${name} / ${byComponentId.get(componentId)!.name}`, {
+        throw createToolError('unsupported-schema', `Component ID collision: ${name} / ${byComponentId.get(componentId)!.name}`, {
           offset: this.#reader.offset,
           schemaPath,
         })
@@ -365,7 +366,7 @@ export class McbDecoder {
     const countOffset = this.#reader.offset
     const count = this.#reader.readUint32(`${schemaPath} component count`)
     if (count > MAX_CONTAINER_ITEMS) {
-      throw new ToolError('decode-error', `${schemaPath} component count ${count} exceeds the limit ${MAX_CONTAINER_ITEMS}`, {
+      throw createToolError('decode-error', `${schemaPath} component count ${count} exceeds the limit ${MAX_CONTAINER_ITEMS}`, {
         offset: countOffset,
         schemaPath,
       })
@@ -376,14 +377,14 @@ export class McbDecoder {
       const componentId = this.#reader.readUint32(`${schemaPath} component ID`)
       const component = byComponentId.get(componentId)
       if (component === undefined) {
-        throw new ToolError(
+        throw createToolError(
           'missing-schema',
           `Component ID ${formatHex32(componentId)} at ${schemaPath} has no matching schema (${byComponentId.size} component names loaded)`,
           { offset: componentIdOffset, schemaPath },
         )
       }
       if (hasOwn(result, component.name)) {
-        throw new ToolError('decode-error', `${schemaPath} contains duplicate component ${component.name}`, {
+        throw createToolError('decode-error', `${schemaPath} contains duplicate component ${component.name}`, {
           offset: componentIdOffset,
           schemaPath,
         })
@@ -395,7 +396,7 @@ export class McbDecoder {
 
   #decodeMap(schema: JsonSchema, document: SchemaDocument, schemaPath: string): Record<string, unknown> {
     if (typeof schema.additionalProperties !== 'object' || schema.additionalProperties === null) {
-      throw new ToolError('unsupported-schema', `additionalProperties at ${schemaPath} is not a decodable schema`, {
+      throw createToolError('unsupported-schema', `additionalProperties at ${schemaPath} is not a decodable schema`, {
         offset: this.#reader.offset,
         schemaPath,
       })
@@ -413,14 +414,14 @@ export class McbDecoder {
       } else if (keyType === 'int32') {
         key = String(this.#reader.readInt32(`${schemaPath} key`))
       } else {
-        throw new ToolError('unsupported-schema', `${schemaPath} does not support map key type ${keyType}`, {
+        throw createToolError('unsupported-schema', `${schemaPath} does not support map key type ${keyType}`, {
           offset: this.#reader.offset,
           schemaPath,
         })
       }
 
       if (hasOwn(result, key)) {
-        throw new ToolError('decode-error', `${schemaPath} contains duplicate map key ${JSON.stringify(key)}`, {
+        throw createToolError('decode-error', `${schemaPath} contains duplicate map key ${JSON.stringify(key)}`, {
           offset: this.#reader.offset,
           schemaPath,
         })
@@ -445,7 +446,7 @@ export class McbDecoder {
 
     const missingOrdinals = properties.filter(([, property]) => typeof property['x-ordinal-index'] !== 'number')
     if (missingOrdinals.length > 0) {
-      throw new ToolError(
+      throw createToolError(
         'unsupported-schema',
         `Fields at ${schemaPath} are missing x-ordinal-index: ${missingOrdinals.map(([name]) => name).join(', ')}`,
         { offset: this.#reader.offset, schemaPath },
@@ -457,7 +458,7 @@ export class McbDecoder {
     for (const [name, property] of properties) {
       const ordinal = property['x-ordinal-index']!
       if (ordinals.has(ordinal)) {
-        throw new ToolError('unsupported-schema', `${schemaPath} has duplicate x-ordinal-index ${ordinal} (field ${name})`, {
+        throw createToolError('unsupported-schema', `${schemaPath} has duplicate x-ordinal-index ${ordinal} (field ${name})`, {
           offset: this.#reader.offset,
           schemaPath,
         })

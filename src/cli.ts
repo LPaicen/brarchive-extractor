@@ -1,38 +1,21 @@
 #!/usr/bin/env node
+import { createToolError } from './diagnostics/index.js'
 import { MultiBar, Presets, type SingleBar } from 'cli-progress'
 import path from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline/promises'
-import { ToolError, toToolError } from './errors.js'
-import { formatProgressSpeed, ProgressSpeedTracker } from './progress-speed.js'
+import { toToolError, reportError, reportWarning } from './diagnostics/index.js'
+import { parseArguments } from './cli/arguments.js'
+import { paint, stdoutColor, stderrColor } from './cli/colors.js'
+import { formatProgressSpeed, ProgressSpeedTracker } from './progress/progress-speed.js'
 import {
   run,
   type ArchiveReport,
   type ConflictDecision,
   type ConflictDetails,
-  type IndentCharacter,
-  type JsonFormat,
   type ProgressInfo,
-  type RunOptions,
   type RunSummary,
 } from './runner.js'
-
-const VERSION = '0.2.1'
-const ANSI = {
-  reset: '\u001b[0m',
-  bold: '\u001b[1m',
-  dim: '\u001b[2m',
-  red: '\u001b[31m',
-  green: '\u001b[32m',
-  yellow: '\u001b[33m',
-  cyan: '\u001b[36m',
-} as const
-
-interface CliOptions extends RunOptions {
-  verbose: boolean
-  listResults?: boolean
-  listAllResults?: boolean
-}
 
 type CompletionStatus = 'ok' | 'incomplete' | 'failed'
 
@@ -54,222 +37,6 @@ interface ResultTotals {
   copiedEntries: number
   skippedEntries: number
   conflictSkippedEntries: number
-}
-
-function supportsColor(stream: NodeJS.WriteStream): boolean {
-  if ('NO_COLOR' in process.env) {
-    return false
-  }
-  const forced = process.env.FORCE_COLOR
-  if (forced !== undefined) {
-    return forced !== '0' && forced.toLocaleLowerCase('en-US') !== 'false'
-  }
-  return stream.isTTY === true
-}
-
-const stdoutColor = supportsColor(process.stdout)
-const stderrColor = supportsColor(process.stderr)
-
-function paint(value: string, color: keyof typeof ANSI, enabled: boolean): string {
-  return enabled ? `${ANSI[color]}${value}${ANSI.reset}` : value
-}
-
-function printHelp(): void {
-  const option = (flags: string, description: string): string =>
-    `  ${paint(flags.padEnd(31), 'cyan', stdoutColor)}${description}`
-
-  console.log(`${paint(`brax ${VERSION}`, 'bold', stdoutColor)}
-
-${paint('Usage:', 'bold', stdoutColor)}
-  brax <file-or-directory> [options]
-
-${paint('Options:', 'bold', stdoutColor)}
-${option('-d, --directory', 'Directory mode; process all .brarchive files')}
-${option('-r, --recursive', 'Scan directories recursively (default)')}
-${option('    --no-recursive', 'Scan only the specified directory')}
-${option('-s, --schema <path>', 'Schema root; bds-docs layout or a recursive schema directory')}
-${option('-o, --output <path>', 'Output root; defaults to <input>_unpacked beside the input')}
-${option('-w, --overwrite', 'Overwrite existing output files; incompatible with --force')}
-${option('-f, --force', 'Clear output first; incompatible with --overwrite and --in-place')}
-${option('-p, --report', 'Write .brarchive-report.json for each archive')}
-${option('    --verbose', 'Show status and progress (default)')}
-${option('    --no-verbose', 'Disable status and progress')}
-${option('-l, --list', 'List failure details only')}
-${option('-L, --list-all', 'List all archive, failure, and conflict details')}
-${option('-j, --json-format <mode>', 'pretty or compact restored MCB JSON (default: pretty)')}
-${option('-J, --format-all-json', 'Format non-MCB .json entries and preserve comments')}
-${option('    --indent-size <0-10>', 'Indentation width for pretty JSON (default: 2)')}
-${option('    --indent-char <value>', 'Indent with space or tab (default: space)')}
-${option('-F, --fail-fast', 'Stop processing after the first entry or archive failure')}
-${option('-D, --discard-failed', 'Do not keep failed entries; ignored with --fail-fast')}
-${option('    --mcb-only', 'Extract and restore MCB entries only')}
-${option('    --json-only', 'Extract MCB and existing JSON entries only')}
-${option('    --no-empty-dirs', 'Do not create directories without extracted files')}
-${option('    --split-archives', 'Keep foo.brarchive and foo directory outputs separate')}
-${option('-i, --in-place', 'Write into the source tree; incompatible with --output, --split-archives, and --force')}
-${option('-h, --help', 'Show help')}
-${option('-v, --version', 'Show version')}
-
-${paint('Exit codes:', 'bold', stdoutColor)}
-  ${paint('0', 'green', stdoutColor)}  All archives unpacked without entry-level issues
-  ${paint('1', 'red', stdoutColor)}  Fatal error, or every archive failed to unpack
-  ${paint('2', 'yellow', stdoutColor)}  Processing was incomplete, but not every archive failed to unpack
-
-Colors are enabled for terminals and disabled for redirected output. NO_COLOR disables colors; FORCE_COLOR enables them.`)
-}
-
-function requireValue(args: string[], index: number, option: string): string {
-  const value = args[index + 1]
-  if (value === undefined || value.startsWith('-')) {
-    throw new Error(`${option} requires a value`)
-  }
-  return value
-}
-
-function parseJsonFormat(value: string): JsonFormat {
-  if (value === 'pretty' || value === 'compact') {
-    return value
-  }
-  throw new Error(`--json-format must be pretty or compact: ${value}`)
-}
-
-function parseIndentSize(value: string): number {
-  if (!/^\d+$/.test(value)) {
-    throw new Error(`--indent-size must be an integer from 0 to 10: ${value}`)
-  }
-  const parsed = Number(value)
-  if (parsed > 10) {
-    throw new Error(`--indent-size must be an integer from 0 to 10: ${value}`)
-  }
-  return parsed
-}
-
-function parseIndentCharacter(value: string): IndentCharacter {
-  if (value === 'space' || value === 'tab') {
-    return value
-  }
-  throw new Error(`--indent-char must be space or tab: ${value}`)
-}
-
-function parseArguments(args: string[]): CliOptions | undefined {
-  let inputPath: string | undefined
-  const options: CliOptions = { inputPath: '', recursive: true, verbose: true }
-
-  for (let index = 0; index < args.length; index += 1) {
-    const argument = args[index]!
-    switch (argument) {
-      case '-h':
-      case '--help':
-        printHelp()
-        return undefined
-      case '-v':
-      case '--version':
-        console.log(VERSION)
-        return undefined
-      case '-d':
-      case '--directory':
-        options.directoryMode = true
-        break
-      case '-r':
-      case '--recursive':
-        options.recursive = true
-        break
-      case '--no-recursive':
-        options.recursive = false
-        break
-      case '-f':
-      case '--force':
-        options.force = true
-        break
-      case '-w':
-      case '--overwrite':
-        options.overwrite = true
-        break
-      case '-p':
-      case '--report':
-        options.report = true
-        break
-      case '--verbose':
-        options.verbose = true
-        break
-      case '--no-verbose':
-        options.verbose = false
-        break
-      case '-l':
-      case '--list':
-        options.listResults = true
-        break
-      case '-L':
-      case '--list-all':
-        options.listAllResults = true
-        break
-      case '-J':
-      case '--format-all-json':
-        options.formatAllJson = true
-        break
-      case '-F':
-      case '--fail-fast':
-        options.failFast = true
-        break
-      case '-D':
-      case '--discard-failed':
-        options.preserveFailed = false
-        break
-      case '--mcb-only':
-        options.mcbOnly = true
-        break
-      case '--json-only':
-        options.jsonOnly = true
-        break
-      case '--no-empty-dirs':
-        options.omitEmptyDirectories = true
-        break
-      case '--split-archives':
-        options.splitArchives = true
-        break
-      case '-i':
-      case '--in-place':
-        options.inPlace = true
-        break
-      case '-j':
-      case '--json-format':
-        options.jsonFormat = parseJsonFormat(requireValue(args, index, argument))
-        index += 1
-        break
-      case '--indent-size':
-        options.indentSize = parseIndentSize(requireValue(args, index, argument))
-        index += 1
-        break
-      case '--indent-char':
-        options.indentCharacter = parseIndentCharacter(requireValue(args, index, argument))
-        index += 1
-        break
-      case '-s':
-      case '--schema':
-        options.schemaPath = requireValue(args, index, argument)
-        index += 1
-        break
-      case '-o':
-      case '--output':
-        options.outputPath = requireValue(args, index, argument)
-        index += 1
-        break
-      default:
-        if (argument.startsWith('-')) {
-          throw new Error(`Unknown option: ${argument}`)
-        }
-        if (inputPath !== undefined) {
-          throw new Error(`Only one input path may be specified; extra argument: ${argument}`)
-        }
-        inputPath = argument
-    }
-  }
-
-  if (inputPath === undefined) {
-    throw new Error('Missing brarchive file or directory path; use --help for usage information')
-  }
-  options.inputPath = inputPath
-  return options
 }
 
 function truncate(value: string, maximumLength: number): string {
@@ -552,7 +319,7 @@ function printFullResultList(summary: RunSummary): void {
 
 async function promptForConflict(details: ConflictDetails): Promise<ConflictDecision> {
   if (process.stdin.isTTY !== true) {
-    throw new ToolError(
+    throw createToolError(
       'conflict',
       `Output conflict requires an interactive terminal: ${details.destination} (${details.totalConflicts} conflicts detected)`,
     )
@@ -576,7 +343,7 @@ async function promptForConflict(details: ConflictDetails): Promise<ConflictDeci
       if (action !== undefined && answer.length === 1) {
         return { action, applyToAll: answer === answer.toLocaleUpperCase('en-US') }
       }
-      console.error(paint('Invalid choice. Enter one letter: o, k, c, O, K, or C.', 'red', stderrColor))
+      reportWarning('Invalid choice. Enter one letter o, k, c, O, K, or C.', 'conflict')
     }
   } finally {
     terminal.close()
@@ -631,6 +398,6 @@ async function main(): Promise<void> {
 
 main().catch(error => {
   const failure = toToolError(error, 'invalid-option')
-  console.error(`${paint(`[${failure.kind}]`, 'red', stderrColor)} ${failure.message}`)
+  reportError(failure, value => paint(value, 'red', stderrColor))
   process.exitCode = 1
 })
