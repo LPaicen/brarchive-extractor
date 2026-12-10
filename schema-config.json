@@ -65,16 +65,6 @@
         { "schemaId": "/server/entity/1.26.20/minecraft_behavior.jump_around_target.json", "arrays": [{ "path": "$.jump_angles" }] },
         { "schemaId": "/client/particles/1.27.0/particle_curve_bezier.json", "arrays": [{ "path": "$.nodes", "index": 0 }] }
       ]
-    },
-    "protocol": {
-      "arraysWithLength": [
-        { "schemaId": "/NoiseDescriptor.json", "arrays": [{ "path": "$.amplitudes" }] },
-        { "schemaId": "/VoxelShapes__SerializableVoxelShape.json", "arrays": [{ "path": "$['X Coordinates']" }, { "path": "$['Y Coordinates']" }, { "path": "$['Z Coordinates']" }] },
-        { "schemaId": "/VoxelShapes__SerializableCells.json", "arrays": [{ "path": "$.Storage" }] },
-        { "schemaId": "/SkinImage.json", "arrays": [{ "path": "$.ImageBytes" }] },
-        { "schemaId": "/AvailableCommandsPacketConstrainedValueData.json", "arrays": [{ "path": "$['Constraint Indices']" }] },
-        { "schemaId": "/LegacySetSlot.json", "arrays": [{ "path": "$.Slots" }] }
-      ]
     }
   }
 }
